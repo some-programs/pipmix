@@ -8,6 +8,10 @@ type Snapshot struct {
 	Err       error
 	Nodes     []Node // ordered by ID
 	Cards     []Card // ordered by ID
+
+	// SampleRate is PipeWire's graph sample rate in Hz (from settings
+	// metadata clock.force-rate or clock.rate), or 0 if unknown.
+	SampleRate int
 }
 
 // A Class is the kind of audio node.
@@ -46,9 +50,31 @@ type Node struct {
 	// out level meters.
 	From, To []uint32
 
+	// EQBands lists equalizer bands exposed by a PipeWire filter-chain node,
+	// ordered by frequency.
+	EQBands []EQBand
+
+	// HasEQPreamp reports whether the filter-chain node exposes the
+	// EQPreampKey control used for auto-gain attenuation.
+	HasEQPreamp bool
+
 	// Target is the default metadata's target.object for this node (a sink's
 	// object.serial or node.name), or "" when not pinned.
 	Target string
+}
+
+// EQPreampKey is the SPA_PROP_params control key for pipmix's auto-gain preamp.
+const EQPreampKey = "eq_preamp:Gain 1"
+
+// An EQBand is one equalizer band on a filter-chain node.
+type EQBand struct {
+	Name    string  // filter node name, e.g. "eq_band_1"
+	GainKey string  // SPA_PROP_params key for Gain, e.g. "eq_band_1:Gain"
+	Freq    float64 // center/corner frequency in Hz, or 0 if unknown
+	Q       float64 // Q factor, or 0 if unknown
+	Gain    float64 // gain in dB
+	Min     float64 // minimum gain in dB
+	Max     float64 // maximum gain in dB
 }
 
 // PropProcessName is the property in Node.Props that names the local

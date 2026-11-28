@@ -110,6 +110,12 @@ func (c *Client) SetTarget(node uint32, target string) {
 	c.do(func(s *session) { s.setTarget(node, target) })
 }
 
+// SetEQGains sets equalizer band gains (in dB) on a filter-chain node in a
+// single ParamProps update.
+func (c *Client) SetEQGains(node uint32, gains map[string]float64) {
+	c.do(func(s *session) { s.setEQGains(node, gains) })
+}
+
 // JackMeterReady unlinks a JACK meter stream from its initial target once
 // pipewire-pulse has created the stream, leaving only the JACK node's links.
 func (c *Client) JackMeterReady(ctx context.Context, name string) {
