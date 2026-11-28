@@ -226,6 +226,9 @@ func (m *mixer) draw(g *tui.Grid) {
 	if m.menu != nil {
 		m.drawMenu(g)
 	}
+	if m.eqPrompt != nil {
+		m.drawEQPrompt(g)
+	}
 }
 
 // drawMeters redraws the meters that the last [mixer.draw] drew, which
@@ -1036,24 +1039,26 @@ func (m *mixer) menuBox() (inner, x, y, w, h int) {
 	return inner, max((m.width-w)/2, 0), listTop + max(m.listHeight()-h, 0)/2, w, h
 }
 
-// drawMenu draws the menu over the screen.
-func (m *mixer) drawMenu(g *tui.Grid) {
-	mn := m.menu
-	inner, x, y, w, h := m.menuBox()
+func drawModalFrame(g *tui.Grid, x, y, w, h int, title string) {
 	edge := func(row int, left, right string) {
 		p := g.Pen(x, y+row, x+w)
 		p.Text(left, plain)
 		p.Repeat("─", w-2, plain)
 		p.Text(right, plain)
 	}
-	row := func(row int, text string, st, pad tui.Style) {
-		p := g.Pen(x, y+row, x+w)
-		p.Text("│ ", plain)
-		p.Fit(text, inner, st, pad)
-		p.Text(" │", plain)
-	}
 	edge(0, "╭", "╮")
-	row(1, mn.title, boldStyle, plain)
+	p := g.Pen(x, y+1, x+w)
+	p.Text("│ ", plain)
+	p.Fit(title, w-4, boldStyle, plain)
+	p.Text(" │", plain)
+	edge(h-1, "╰", "╯")
+}
+
+// drawMenu draws the menu over the screen.
+func (m *mixer) drawMenu(g *tui.Grid) {
+	mn := m.menu
+	inner, x, y, w, h := m.menuBox()
+	drawModalFrame(g, x, y, w, h, mn.title)
 	first, _ := m.menuRows()
 	for r := 2; r < h-1; r++ {
 		i := first + r - 2
@@ -1069,7 +1074,9 @@ func (m *mixer) drawMenu(g *tui.Grid) {
 		case it.dim:
 			st = dimStyle
 		}
-		row(r, mark+it.label, st, st)
+		p := g.Pen(x, y+r, x+w)
+		p.Text("│ ", plain)
+		p.Fit(mark+it.label, inner, st, st)
+		p.Text(" │", plain)
 	}
-	edge(h-1, "╰", "╯")
 }

@@ -78,6 +78,7 @@ const (
 	menuRoute menuKind = iota
 	menuProfile
 	menuEQOutput
+	menuEQPreset
 )
 
 type menu struct {
@@ -152,6 +153,9 @@ type mixer struct {
 	eqNode        uint32
 	eqBand        int
 	eqDrag        *eqDrag
+	eqPreset      string
+	eqPresetDirty bool
+	eqPrompt      *eqPrompt
 	eqSaveSeq     int
 	eqPendingSave *eqConfigData
 
@@ -192,6 +196,10 @@ type eqSaveMsg int
 
 func notify(text string) command {
 	return func() message { return noticeMsg{text: text} }
+}
+
+func notifyErr(prefix string, err error) command {
+	return func() message { return noticeMsg{text: prefix + ": " + err.Error(), err: true} }
 }
 
 func (m *mixer) waitSnapshot() command {
@@ -908,7 +916,7 @@ func (m *mixer) openProfileMenu() command {
 	return nil
 }
 
-func (m *mixer) choose() {
+func (m *mixer) choose() command {
 	mn := m.menu
 	it := mn.items[mn.cursor]
 	m.menu = nil
@@ -923,7 +931,10 @@ func (m *mixer) choose() {
 		} else {
 			m.client.SetTarget(mn.target, it.target)
 		}
+	case menuEQPreset:
+		return m.applyEQPreset(it.target)
 	}
+	return nil
 }
 
 func (m *mixer) setTab(t tab) {

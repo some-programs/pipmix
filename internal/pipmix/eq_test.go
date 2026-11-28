@@ -363,3 +363,61 @@ func TestEQStreamLabels(t *testing.T) {
 		t.Errorf("view missing mapped target sink labels:\n%s", view)
 	}
 }
+
+func TestEQPresets(t *testing.T) {
+	stubEQInstall(t)
+	origPresets := eqPresetsPath
+	t.Cleanup(func() { eqPresetsPath = origPresets })
+	presetsFile := filepath.Join(t.TempDir(), "eq-presets.toml")
+	eqPresetsPath = func() (string, error) { return presetsFile, nil }
+
+	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
+	m.snap = eqSnapshot()
+	m.setSize(90, 24)
+	m.handleKey("7")
+
+	// Save a preset via the inline prompt.
+	m.handleKey("s")
+	for _, k := range []string{"W", "a", "r", "m", "x", "backspace", "enter"} {
+		m.handleKey(k)
+	}
+	if m.eqPreset != "Warm" || m.eqPresetDirty {
+		t.Fatalf("after save: preset=%q dirty=%v, want Warm/false", m.eqPreset, m.eqPresetDirty)
+	}
+
+	// Tweaking marks dirty; loading from preset menu clears dirty.
+	m.handleKey("k")
+	if !m.eqPresetDirty {
+		t.Fatal("expected eqPresetDirty after band adjustment")
+	}
+	m.handleKey("p")
+	if m.menu == nil || m.menu.kind != menuEQPreset || len(m.menu.items) != 2 || m.menu.items[0].target != "" {
+		t.Fatalf("preset menu = %+v", m.menu)
+	}
+	if cmd := m.handleKey("enter"); cmd != nil {
+		cmd()
+	}
+	if m.eqPreset != "Warm" || m.eqPresetDirty {
+		t.Fatalf("after load: preset=%q dirty=%v", m.eqPreset, m.eqPresetDirty)
+	}
+
+	// Rename preset via cursor keys (Warm -> Bass).
+	m.handleKey("p")
+	m.handleKey("r")
+	for _, k := range []string{"left", "left", "left", "left", "ctrl+k", "B", "a", "s", "s", "enter"} {
+		m.handleKey(k)
+	}
+	if m.eqPreset != "Bass" {
+		t.Fatalf("after rename: preset=%q, want Bass", m.eqPreset)
+	}
+
+	// Delete preset leaves only Flat (reset) and empties storage.
+	m.handleKey("p")
+	m.handleKey("d")
+	if m.menu == nil || len(m.menu.items) != 1 || m.eqPreset != "" {
+		t.Fatalf("after delete: menu=%+v preset=%q, want only Flat/empty", m.menu, m.eqPreset)
+	}
+	if presets, err := loadEQPresets(); err != nil || len(presets) != 0 {
+		t.Fatalf("presets after delete = %v, %v; want empty", presets, err)
+	}
+}

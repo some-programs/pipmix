@@ -71,6 +71,8 @@ func eqKeys() section {
 		{[]string{"J", "shift+down"}, "Cut by 0.5 dB", "", func(m *mixer) command { return m.changeEQGain(-eqFineStep) }},
 		{[]string{"0", "c", "u"}, "Flatten band to 0 dB", "middle click", (*mixer).flattenEQBand},
 		{[]string{"r"}, "Reset all bands to 0 dB", "", (*mixer).resetEQ},
+		{[]string{"p"}, "Load or delete preset", "", (*mixer).openEQPresetMenu},
+		{[]string{"s"}, "Save current EQ as preset", "", (*mixer).openEQSavePrompt},
 		{[]string{"o"}, "Choose EQ output device", "", (*mixer).openEQOutputMenu},
 		{[]string{"i"}, "Install PipeWire EQ and restart", "", (*mixer).installEQAction},
 		{[]string{"["}, "Previous equalizer", "", func(m *mixer) command { m.cycleEQNode(-1); return nil }},
@@ -136,15 +138,22 @@ func (m *mixer) generalKeys() section {
 	return section{"General", bindings}
 }
 
-func menuKeys() section {
-	return section{"Menu", []binding{
+func (m *mixer) menuKeys() section {
+	bindings := []binding{
 		{[]string{"k", "up", "ctrl+p"}, "Move up", "wheel", func(m *mixer) command { m.moveMenu(-1); return nil }},
 		{[]string{"j", "down", "ctrl+n"}, "Move down", "", func(m *mixer) command { m.moveMenu(1); return nil }},
 		{[]string{"g", "home"}, "Go to top", "", func(m *mixer) command { m.moveMenu(-len(m.menu.items)); return nil }},
 		{[]string{"G", "end"}, "Go to bottom", "", func(m *mixer) command { m.moveMenu(len(m.menu.items)); return nil }},
-		{[]string{"enter", "space"}, "Choose", "click", func(m *mixer) command { m.choose(); return nil }},
+		{[]string{"enter", "space"}, "Choose", "click", (*mixer).choose},
 		{[]string{"esc", "q"}, "Close", "click outside", func(m *mixer) command { m.menu = nil; return nil }},
-	}}
+	}
+	if m.menu != nil && m.menu.kind == menuEQPreset {
+		bindings = append(bindings,
+			binding{[]string{"r"}, "Rename preset", "", (*mixer).openEQRenamePrompt},
+			binding{[]string{"d", "backspace", "delete"}, "Delete preset", "", (*mixer).deleteMenuPreset},
+		)
+	}
+	return section{"Menu", bindings}
 }
 
 func helpScreenKeys() section {
@@ -198,7 +207,7 @@ func (m *mixer) tabSections() []section {
 func (m *mixer) sections() []section {
 	switch {
 	case m.menu != nil:
-		return []section{menuKeys(), m.quitKeys}
+		return []section{m.menuKeys(), m.quitKeys}
 	case m.help:
 		return []section{helpScreenKeys(), m.tabKeys(), m.quitKeys}
 	}
@@ -206,6 +215,9 @@ func (m *mixer) sections() []section {
 }
 
 func (m *mixer) handleKey(key string) command {
+	if m.eqPrompt != nil {
+		return m.handleEQPromptKey(key)
+	}
 	for _, s := range m.sections() {
 		for _, b := range s.bindings {
 			if slices.Contains(b.keys, key) {
