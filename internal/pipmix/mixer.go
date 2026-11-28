@@ -78,6 +78,7 @@ const (
 	menuRoute menuKind = iota
 	menuProfile
 	menuEQOutput
+	menuEQPreset
 )
 
 type menu struct {
@@ -152,6 +153,9 @@ type mixer struct {
 	eqNode        uint32
 	eqBand        int
 	eqDrag        *eqDrag
+	eqPreset      string
+	eqPresetDirty bool
+	eqPrompt      *eqPrompt
 	eqSaveSeq     int64
 	eqPendingSave *eqConfigData
 
@@ -928,6 +932,8 @@ func (m *mixer) choose() command {
 			return m.switchEQTarget(eq, mn.target, it.target, m.findSinkByTarget(it.target), "")
 		}
 		m.client.SetTarget(mn.target, it.target)
+	case menuEQPreset:
+		return m.applyEQPreset(it.target)
 	}
 	return nil
 }

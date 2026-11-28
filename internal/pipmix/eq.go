@@ -135,6 +135,13 @@ func (m *mixer) drawEQ(g *tui.Grid, h int) {
 	} else {
 		p.Text("  [bypassed]", errorStyle)
 	}
+	if m.eqPreset != "" {
+		label := "  · " + m.eqPreset
+		if m.eqPresetDirty {
+			label += "*"
+		}
+		p.Text(label, dimStyle)
+	}
 	if len(nodes) > 1 {
 		p.Text(fmt.Sprintf("  (%d/%d)", slices.Index(nodes, n)+1, len(nodes)), dimStyle)
 	}
@@ -380,11 +387,23 @@ func (m *mixer) sendEQGains(n *pw.Node, newGains []float64) {
 	}
 }
 
+func isEQFlat(bands []pw.EQBand) bool {
+	for _, b := range bands {
+		if math.Abs(b.Gain) >= 0.05 {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *mixer) setEQTargets(n *pw.Node, targets []float64) {
 	if n == nil || len(n.EQBands) == 0 {
 		return
 	}
 	m.sendEQGains(n, fitEQGains(n.EQBands, targets, m.eqSampleRate()))
+	if m.eqPreset != "" {
+		m.eqPresetDirty = true
+	}
 }
 
 func (m *mixer) editEQTargets(missingMsg string, edit func(n *pw.Node, targets []float64) bool) command {
@@ -436,6 +455,8 @@ func (m *mixer) resetEQ() command {
 	if n == nil || len(n.EQBands) == 0 {
 		return notify("No PipeWire equalizer found")
 	}
+	m.eqPreset = ""
+	m.eqPresetDirty = false
 	return m.applyEQGains(n, nil, "Equalizer flattened")
 }
 

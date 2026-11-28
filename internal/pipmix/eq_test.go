@@ -524,3 +524,135 @@ func TestEQStreamLabels(t *testing.T) {
 		t.Errorf("view missing mapped target sink labels:\n%s", view)
 	}
 }
+
+func TestEQPresets(t *testing.T) {
+	stubEQInstall(t)
+	origPresets := eqPresetsDir
+	t.Cleanup(func() { eqPresetsDir = origPresets })
+	presetsDir := filepath.Join(t.TempDir(), "eq-presets")
+	eqPresetsDir = func() (string, error) { return presetsDir, nil }
+
+	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
+	m.snap = eqSnapshot()
+	m.setSize(90, 24)
+	m.handleKey("7")
+
+	// Save a preset via the inline prompt.
+	m.handleKey("s")
+	for _, k := range []string{"W", "a", "r", "m", "x", "backspace", "enter"} {
+		m.handleKey(k)
+	}
+	if m.eqPreset != "Warm" || m.eqPresetDirty {
+		t.Fatalf("after save: preset=%q dirty=%v, want Warm/false", m.eqPreset, m.eqPresetDirty)
+	}
+	if _, err := os.Stat(filepath.Join(presetsDir, "Warm.toml")); err != nil {
+		t.Fatalf("Warm.toml not created: %v", err)
+	}
+
+	// Path-traversal preset names are rejected.
+	m.handleKey("s")
+	for _, k := range []string{"ctrl+u", ".", ".", "/", "b", "a", "d", "enter"} {
+		if cmd := m.handleKey(k); cmd != nil {
+			if msg, ok := cmd().(noticeMsg); !ok || !msg.err {
+				t.Fatalf("invalid preset name notice = %#v, want error", msg)
+			}
+		}
+	}
+
+	// Tweaking marks dirty; loading from preset menu clears dirty.
+	m.handleKey("k")
+	if !m.eqPresetDirty {
+		t.Fatal("expected eqPresetDirty after band adjustment")
+	}
+	m.handleKey("p")
+	if m.menu == nil || m.menu.kind != menuEQPreset || len(m.menu.items) != 2 || m.menu.items[0].target != "" {
+		t.Fatalf("preset menu = %+v", m.menu)
+	}
+	if cmd := m.handleKey("enter"); cmd != nil {
+		cmd()
+	}
+	if m.eqPreset != "Warm" || m.eqPresetDirty {
+		t.Fatalf("after load: preset=%q dirty=%v", m.eqPreset, m.eqPresetDirty)
+	}
+
+	// Rename preset via cursor keys (Warm -> Bass).
+	m.handleKey("p")
+	m.handleKey("r")
+	for _, k := range []string{"ctrl+u", "B", "a", "s", "s", "enter"} {
+		m.handleKey(k)
+	}
+	if m.eqPreset != "Bass" {
+		t.Fatalf("after rename: preset=%q, want Bass", m.eqPreset)
+	}
+
+	// Renaming onto an existing preset name is rejected instead of overwriting.
+	m.handleKey("s")
+	for _, k := range []string{"ctrl+u", "F", "l", "a", "t", "2", "enter"} {
+		m.handleKey(k)
+	}
+	m.handleKey("p")
+	// Move cursor to "Bass" (index 1, before "Flat2" at index 2).
+	m.menu.cursor = 1
+	m.handleKey("r")
+	for _, k := range []string{"ctrl+u", "F", "l", "a", "t", "2", "enter"} {
+		if cmd := m.handleKey(k); cmd != nil {
+			if msg, ok := cmd().(noticeMsg); !ok || !strings.Contains(msg.text, "already exists") {
+				t.Fatalf("rename collision notice = %#v, want already exists", msg)
+			}
+		}
+	}
+	if presets, err := listEQPresets(); err != nil || len(presets) != 2 {
+		t.Fatalf("presets after rejected rename = %v, %v; want 2", presets, err)
+	}
+	if _, err := os.Stat(filepath.Join(presetsDir, "Bass.toml")); err != nil {
+		t.Fatalf("Bass.toml missing after rename: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(presetsDir, "Warm.toml")); !os.IsNotExist(err) {
+		t.Fatalf("Warm.toml still exists after rename: %v", err)
+	}
+	// Reset clears active preset name.
+	if cmd := m.handleKey("r"); cmd != nil {
+		cmd()
+	}
+	if m.eqPreset != "" || m.eqPresetDirty {
+		t.Fatalf("after reset: preset=%q dirty=%v, want empty/false", m.eqPreset, m.eqPresetDirty)
+	}
+
+	// Delete presets leaves only Flat (reset) and empties storage.
+	m.handleKey("p")
+	m.menu.cursor = 1
+	m.handleKey("d")
+	m.handleKey("d")
+	if m.menu == nil || len(m.menu.items) != 1 || m.eqPreset != "" {
+		t.Fatalf("after delete: menu=%+v preset=%q, want only Flat/empty", m.menu, m.eqPreset)
+	}
+	if presets, err := listEQPresets(); err != nil || len(presets) != 0 {
+		t.Fatalf("presets after delete = %v, %v; want empty", presets, err)
+	}
+	m.menu = nil
+
+	// Flat (reset) is marked active only when bands are actually flat.
+	m.handleKey("p")
+	if m.menu == nil || !m.menu.items[0].active {
+		t.Errorf("Flat (reset) not marked active when bands are flat: %+v", m.menu)
+	}
+	m.menu = nil
+	m.handleKey("k")
+	m.handleKey("p")
+	if m.menu == nil || m.menu.items[0].active {
+		t.Errorf("Flat (reset) marked active when bands are non-flat: %+v", m.menu)
+	}
+	m.menu = nil
+
+	// Clicking inside the EQ prompt keeps it open; clicking outside closes it.
+	m.handleKey("s")
+	b := m.eqPromptLayout()
+	m.handleMouse(tui.MouseEvent{Kind: tui.MouseClick, Button: tui.MouseLeft, X: b.x + 1, Y: b.y + 1})
+	if m.eqPrompt == nil {
+		t.Errorf("click inside eqPrompt closed it")
+	}
+	m.handleMouse(tui.MouseEvent{Kind: tui.MouseClick, Button: tui.MouseLeft, X: max(b.x-1, 0), Y: b.y + b.h + 1})
+	if m.eqPrompt != nil {
+		t.Errorf("click outside eqPrompt did not close it")
+	}
+}

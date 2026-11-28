@@ -10,6 +10,15 @@ import (
 const wheelRows = 3
 
 func (m *mixer) handleMouse(ev tui.MouseEvent) command {
+	if m.eqPrompt != nil {
+		if ev.Kind == tui.MouseClick {
+			b := m.eqPromptLayout()
+			if ev.X < b.x || ev.X >= b.x+b.w || ev.Y < b.y || ev.Y >= b.y+b.h {
+				m.eqPrompt = nil
+			}
+		}
+		return nil
+	}
 	if m.menu != nil {
 		return m.menuMouse(ev)
 	}
