@@ -43,7 +43,7 @@ max = 150         # maximum volume in percent (100 to 400)
 
 [ui]
 fps = 60          # max redraws per second (1 to 240)
-tab = "default"   # starting tab: default, playback, recording, outputs, inputs, cards (or 1 to 6)
+tab = "default"   # starting tab: default, playback, recording, outputs, inputs, cards, eq (or 1 to 7)
 
 [meter]
 enable = true     # draw level meters
@@ -64,6 +64,9 @@ enable = true     # disable to allow normal terminal text selection
 
 [jack]
 enable = true     # list JACK clients
+
+[eq]
+enabled = true    # enable the PipeWire equalizer tab and routing
 
 [default]
 recording = "active"  # recording streams on the Default tab: off, active (while recording, and 5s after), or all; JACK clients only show on the Recording tab

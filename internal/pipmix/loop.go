@@ -44,6 +44,7 @@ func run(ctx context.Context, m *mixer) error {
 		return err
 	}
 	defer t.Close()
+	defer m.flushEQSave()
 
 	msgs := make(chan message, 16)
 	exec := func(c command) {
@@ -98,11 +99,13 @@ func run(ctx context.Context, m *mixer) error {
 				m.watchMeters()
 				full = true
 			case tui.MouseEvent:
-				if ev.Kind == tui.MouseMotion {
+				if ev.Kind == tui.MouseMotion && m.tab != tabEQ {
 					m.dragTo(ev)
 				} else {
 					exec(m.handleMouse(ev))
-					m.watchMeters()
+					if ev.Kind != tui.MouseMotion {
+						m.watchMeters()
+					}
 					full = true
 				}
 			default:

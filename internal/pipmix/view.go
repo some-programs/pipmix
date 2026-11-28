@@ -177,6 +177,15 @@ var cachedTabSpans = func() [tabCount]tabSpan {
 	return spans
 }()
 
+func (m *mixer) visibleTabCount() tab {
+	if !m.opts.eq {
+		return tabEQ
+	}
+	return tabCount
+}
+
+func (m *mixer) tabSpans() []tabSpan { return cachedTabSpans[:m.visibleTabCount()] }
+
 func tabSpans() []tabSpan { return cachedTabSpans[:] }
 
 // meterRow is a row of the screen that shows a meter.
@@ -200,9 +209,12 @@ func (m *mixer) draw(g *tui.Grid) {
 	}
 	m.drawTabBar(g)
 	h := m.listHeight()
-	if m.help {
+	switch {
+	case m.help:
 		m.drawHelp(g, h)
-	} else {
+	case m.tab == tabEQ:
+		m.drawEQ(g, h)
+	default:
 		m.drawList(g, h)
 	}
 	if status := m.status(); status != nil && m.height > 1 {
@@ -219,6 +231,9 @@ func (m *mixer) draw(g *tui.Grid) {
 // drawMeters redraws the meters that the last [mixer.draw] drew, which
 // must be the only change since.
 func (m *mixer) drawMeters(g *tui.Grid) {
+	if m.tab == tabEQ {
+		return
+	}
 	if m.menu != nil {
 		// The menu may cover meters.
 		m.draw(g)
@@ -241,7 +256,7 @@ func (m *mixer) view() string {
 func (m *mixer) drawTabBar(g *tui.Grid) {
 	p := g.Pen(0, 0, m.width)
 	p.AddAttrs(tui.Underline)
-	for _, s := range tabSpans() {
+	for _, s := range m.tabSpans() {
 		style := tabStyle
 		if s.tab == m.tab {
 			style = activeTabStyle

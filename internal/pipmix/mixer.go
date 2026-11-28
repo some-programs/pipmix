@@ -23,10 +23,11 @@ const (
 	tabOutputs
 	tabInputs
 	tabCards
+	tabEQ
 	tabCount
 )
 
-var tabNames = [tabCount]string{"Default", "Playback", "Recording", "Output Devices", "Input Devices", "Cards"}
+var tabNames = [tabCount]string{"Default", "Playback", "Recording", "Output Devices", "Input Devices", "Cards", "EQ"}
 
 var tabClasses = [tabCards][]pw.Class{{pw.Sink, pw.Playback, pw.Recording, pw.Source}, {pw.Playback}, {pw.Recording}, {pw.Sink}, {pw.Source}}
 
@@ -146,6 +147,11 @@ type mixer struct {
 	help     bool
 	helpOff  int
 	drag     *drag
+	eqNode        uint32
+	eqBand        int
+	eqDrag        *eqDrag
+	eqSaveSeq     int
+	eqPendingSave *eqConfigData
 
 	notice    string
 	noticeErr bool
@@ -179,6 +185,8 @@ type noticeMsg struct {
 }
 
 type noticeExpiredMsg int
+
+type eqSaveMsg int
 
 func notify(text string) command {
 	return func() message { return noticeMsg{text: text} }
@@ -313,6 +321,17 @@ func (m *mixer) update(msg message) command {
 			m.scroll()
 			m.scrollHelp(0)
 		}
+	case eqSaveMsg:
+		if int(msg) == m.eqSaveSeq && m.eqPendingSave != nil {
+			cfg := *m.eqPendingSave
+			m.eqPendingSave = nil
+			return func() message {
+				if err := saveEQConfig(cfg); err != nil {
+					return noticeMsg{text: "Save EQ: " + err.Error(), err: true}
+				}
+				return nil
+			}
+		}
 	}
 	return nil
 }
@@ -322,6 +341,9 @@ func (m *mixer) update(msg message) command {
 // then input devices, then recording streams.
 func (m *mixer) items(t tab) []item {
 	var items, fixed, outputs, inputs, recording, hidden []item
+	if t == tabEQ {
+		return nil
+	}
 	if t == tabCards {
 		for i := range m.snap.Cards {
 			c := &m.snap.Cards[i]
