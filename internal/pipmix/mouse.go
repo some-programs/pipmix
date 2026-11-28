@@ -13,6 +13,9 @@ func (m *mixer) handleMouse(ev tui.MouseEvent) command {
 	if m.menu != nil {
 		return m.menuMouse(ev)
 	}
+	if m.tab == tabEQ && !m.help && !(ev.Kind == tui.MouseClick && ev.Y == 0) {
+		return m.eqMouse(ev)
+	}
 	switch ev.Kind {
 	case tui.MouseClick:
 		return m.click(ev)
@@ -37,7 +40,7 @@ func (m *mixer) handleMouse(ev tui.MouseEvent) command {
 
 func (m *mixer) click(mouse tui.MouseEvent) command {
 	if mouse.Y == 0 && mouse.Button == tui.MouseLeft {
-		for _, s := range tabSpans() {
+		for _, s := range m.tabSpans() {
 			if mouse.X >= s.start && mouse.X < s.end {
 				m.setTab(s.tab)
 			}

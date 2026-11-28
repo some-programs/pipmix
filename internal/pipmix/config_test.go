@@ -63,6 +63,10 @@ enable = false
 [jack]
 enable = false
 
+[eq]
+enabled = false
+auto-gain = false
+
 [default]
 recording = "off"
 outputs = "all"
