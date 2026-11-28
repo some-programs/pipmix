@@ -45,6 +45,10 @@ type Node struct {
 	// stream, and To the nodes a playback stream links audio into, leaving
 	// out level meters.
 	From, To []uint32
+
+	// Target is the default metadata's target.object for this node (a sink's
+	// object.serial or node.name), or "" when not pinned.
+	Target string
 }
 
 // PropProcessName is the property in Node.Props that names the local

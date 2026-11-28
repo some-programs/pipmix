@@ -22,6 +22,7 @@ const (
 	keyDefaultSource         = "default.audio.source"
 	keyConfiguredSink        = "default.configured.audio.sink"
 	keyConfiguredSource      = "default.configured.audio.source"
+	keyTargetObject          = "target.object"
 	metadataTypeJSON         = "Spa:String:JSON"
 	defaultMetadataName      = "default"
 	mediaClassAudioDevice    = "Audio/Device"
@@ -167,6 +168,7 @@ type session struct {
 	clientsGen  uint64                       // incremented whenever clients changes
 	meta        *proxy                       // default metadata proxy, nil if not bound
 	defaults    map[string]string            // default metadata key → node name
+	targets     map[uint32]string            // node global ID → target.object metadata value
 	seq         int32                        // next request sequence number
 	enums       map[int32]*enumReq           // active EnumParams requests by sequence number
 	syncs       map[int32][]*enumReq         // queued EnumParams commits waiting for core sync
@@ -197,6 +199,7 @@ func newSession(c *conn, logger *log.Logger, pid int) *session {
 		clients:     make(map[uint32]map[string]string),
 		clientsGen:  1,
 		defaults:    make(map[string]string),
+		targets:     make(map[uint32]string),
 		enums:       make(map[int32]*enumReq),
 		syncs:       make(map[int32][]*enumReq),
 	}
@@ -415,6 +418,7 @@ func (s *session) removeProxy(id uint32) {
 	case p.kind == kindMetadata && s.meta == p:
 		s.meta = nil
 		clear(s.defaults)
+		clear(s.targets)
 	}
 	s.dirty = true
 }
@@ -452,6 +456,7 @@ func (s *session) registryEvent(op uint8, f *parser) error {
 		}
 		delete(s.nodes, id)
 		delete(s.meters, id)
+		delete(s.targets, id)
 		for name, jm := range s.jackMeters {
 			if jm.node == id {
 				if jm.done != nil {
@@ -470,6 +475,7 @@ func (s *session) registryEvent(op uint8, f *parser) error {
 		if s.meta != nil && s.meta.global == id {
 			s.meta = nil
 			clear(s.defaults)
+			clear(s.targets)
 		}
 		s.dirty = true
 	}
@@ -930,6 +936,14 @@ func (s *session) metadataEvent(op uint8, f *parser) error {
 		return f.err
 	}
 	if subject != 0 {
+		if key == "" || key == keyTargetObject {
+			if value == "" {
+				delete(s.targets, subject)
+			} else {
+				s.targets[subject] = value
+			}
+			s.dirty = true
+		}
 		return nil
 	}
 	s.dirty = true
@@ -1203,6 +1217,32 @@ func (s *session) setDefault(id uint32) {
 	s.dirty = true
 }
 
+// setTarget sets or clears target.object for node id in PipeWire's default metadata.
+func (s *session) setTarget(id uint32, target string) {
+	if s.nodes[id] == nil || s.meta == nil {
+		return
+	}
+	s.send(s.meta.id, metadataSetProperty, func(b *builder) {
+		b.structure(func() {
+			b.int(int32(id))
+			b.string(keyTargetObject)
+			if target == "" {
+				b.none()
+				b.none()
+			} else {
+				b.string("")
+				b.string(target)
+			}
+		})
+	})
+	if target == "" {
+		delete(s.targets, id)
+	} else {
+		s.targets[id] = target
+	}
+	s.dirty = true
+}
+
 // alsaClient reports whether a client's registry properties are those of
 // PipeWire's ALSA plugin. The registry leaves out client.api, but the plugin
 // names the application "PipeWire ALSA [binary]".
@@ -1395,6 +1435,7 @@ func (s *session) nodeView(n *node, now time.Time) Node {
 			v.Channels = append(v.Channels, Channel{Name: name, Volume: math.Cbrt(float64(vol))})
 		}
 	}
+	v.Target = s.targets[n.id]
 	switch n.class {
 	case Sink:
 		v.Default = v.Name != "" && s.defaults[keyDefaultSink] == v.Name

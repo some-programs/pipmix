@@ -104,6 +104,12 @@ func (c *Client) SetDefault(node uint32) {
 	c.do(func(s *session) { s.setDefault(node) })
 }
 
+// SetTarget pins node's target.object in PipeWire's default metadata to target
+// (a sink's object.serial or node.name), or clears it when target is "".
+func (c *Client) SetTarget(node uint32, target string) {
+	c.do(func(s *session) { s.setTarget(node, target) })
+}
+
 // JackMeterReady unlinks a JACK meter stream from its initial target once
 // pipewire-pulse has created the stream, leaving only the JACK node's links.
 func (c *Client) JackMeterReady(ctx context.Context, name string) {
