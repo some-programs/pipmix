@@ -77,6 +77,12 @@ func (b *builder) long(v int64) {
 	b.buf = native.AppendUint64(b.buf, uint64(v))
 }
 
+func (b *builder) float(v float32) {
+	b.header(4, typeFloat)
+	b.u32(math.Float32bits(v))
+	b.pad()
+}
+
 func (b *builder) string(s string) {
 	s = strings.ReplaceAll(s, "\x00", "")
 	b.header(len(s)+1, typeString)
