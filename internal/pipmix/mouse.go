@@ -10,6 +10,12 @@ import (
 const wheelRows = 3
 
 func (m *mixer) handleMouse(ev tui.MouseEvent) command {
+	if m.eqPrompt != nil {
+		if ev.Kind == tui.MouseClick {
+			m.eqPrompt = nil
+		}
+		return nil
+	}
 	if m.menu != nil {
 		return m.menuMouse(ev)
 	}
@@ -236,7 +242,7 @@ func (m *mixer) menuMouse(mouse tui.MouseEvent) command {
 		first, n := m.menuRows()
 		if k := mouse.Y - y - 2; mouse.Button == tui.MouseLeft && k >= 0 && k < n && first+k < len(m.menu.items) {
 			m.menu.cursor = first + k
-			m.choose()
+			return m.choose()
 		}
 	case tui.MouseWheel:
 		if mouse.Button == tui.MouseWheelUp {
