@@ -110,14 +110,29 @@ func TestEQInstallUninstall(t *testing.T) {
 	}
 }
 
-func TestEQTabView(t *testing.T) {
+func TestEQRoutingAndProxy(t *testing.T) {
 	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
 	m.snap = eqSnapshot()
 	m.setSize(90, 24)
 	m.handleKey("7")
 
-	if view := ansi.Strip(m.view()); !strings.Contains(view, "+2.8") {
-		t.Errorf("EQ view missing band value:\n%s", view)
+	if view := ansi.Strip(m.view()); !strings.Contains(view, "Headphones") || !strings.Contains(view, "+2.8") {
+		t.Errorf("EQ view missing target or band value:\n%s", view)
+	}
+
+	// Normal tabs hide EQ sink & paired stream; Headphones proxies EQ's volume.
+	defaultItems := m.items(tabDefault)
+	if len(defaultItems) != 1 || defaultItems[0].id != 20 || !defaultItems[0].node.Default {
+		t.Fatalf("Default tab items = %+v, want only Headphones (default)", defaultItems)
+	}
+	if defaultItems[0].node.Channels[0].Volume != 0.65 || m.volumeNodeID(defaultItems[0]) != 10 {
+		t.Errorf("volume proxy mismatch: vol=%v nodeID=%d", defaultItems[0].node.Channels[0].Volume, m.volumeNodeID(defaultItems[0]))
+	}
+	if outputItems := m.items(tabOutputs); len(outputItems) != 2 || outputItems[0].id != 20 || outputItems[1].id != 21 {
+		t.Fatalf("Output Devices items = %+v, want [Headphones, Speakers]", outputItems)
+	}
+	if pbItems := m.items(tabPlayback); len(pbItems) != 0 {
+		t.Fatalf("Playback items = %+v, want none", pbItems)
 	}
 
 	// Compact height skips curve without panicking and keeps values visible.
@@ -292,5 +307,59 @@ func TestEQ15BandCurveAndDraw(t *testing.T) {
 	}
 	if !hasBraille || !strings.Contains(view, "25") || !strings.Contains(view, "16k") || !strings.Contains(view, "auto-gain -") {
 		t.Errorf("15-band curve view missing Braille curve, auto-gain, or frequency axis:\n%s", view)
+	}
+
+	// Selecting Speakers via the output menu persists target.object by node.name.
+	m.handleKey("o")
+	m.handleKey("j") // Headphones
+	m.handleKey("j") // Speakers
+	m.handleKey("enter")
+	data, err = os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `target.object = "alsa_output.speakers"`) {
+		t.Errorf("target.object not persisted in config:\n%s", data)
+	}
+}
+
+func TestEQStreamLabels(t *testing.T) {
+	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
+	snap := eqSnapshot()
+	snap.Nodes = append(snap.Nodes, pw.Node{
+		ID:       30,
+		Class:    pw.Playback,
+		Title:    "mpd",
+		Active:   true,
+		To:       []uint32{10},
+		Channels: []pw.Channel{{Name: "FL", Volume: 1.5}, {Name: "FR", Volume: 1.5}},
+	})
+	m.snap = snap
+	m.setSize(90, 24)
+
+	if got := m.playbackOutputs(); got != 1 {
+		t.Fatalf("playbackOutputs with single stream via EQ = %d, want 1", got)
+	}
+	if view := ansi.Strip(m.view()); strings.Contains(view, "Equalizer Sink") {
+		t.Errorf("Default tab leaked hidden Equalizer Sink label:\n%s", view)
+	}
+
+	snap.Nodes = append(snap.Nodes, pw.Node{
+		ID:       31,
+		Class:    pw.Playback,
+		Title:    "browser",
+		Active:   true,
+		To:       []uint32{21},
+		Channels: []pw.Channel{{Name: "FL", Volume: 1.0}, {Name: "FR", Volume: 1.0}},
+	})
+	if got := m.playbackOutputs(); got != 2 {
+		t.Fatalf("playbackOutputs with EQ + Speakers = %d, want 2", got)
+	}
+	view := ansi.Strip(m.view())
+	if strings.Contains(view, "Equalizer Sink") {
+		t.Errorf("view leaked Equalizer Sink instead of target sink:\n%s", view)
+	}
+	if !strings.Contains(view, "Headphones") || !strings.Contains(view, "Speakers") {
+		t.Errorf("view missing mapped target sink labels:\n%s", view)
 	}
 }

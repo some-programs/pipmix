@@ -71,6 +71,7 @@ func eqKeys() section {
 		{[]string{"J", "shift+down"}, "Cut by 0.5 dB", "", func(m *mixer) command { return m.changeEQGain(-eqFineStep) }},
 		{[]string{"0", "c", "u"}, "Flatten band to 0 dB", "middle click", (*mixer).flattenEQBand},
 		{[]string{"r"}, "Reset all bands to 0 dB", "", (*mixer).resetEQ},
+		{[]string{"o"}, "Choose EQ output device", "", (*mixer).openEQOutputMenu},
 		{[]string{"i"}, "Install PipeWire EQ and restart", "", (*mixer).installEQAction},
 		{[]string{"["}, "Previous equalizer", "", func(m *mixer) command { m.cycleEQNode(-1); return nil }},
 		{[]string{"]"}, "Next equalizer", "", func(m *mixer) command { m.cycleEQNode(1); return nil }},
@@ -120,15 +121,19 @@ func (m *mixer) tabKeys() section {
 	return section{"Tabs", bindings}
 }
 
-func generalKeys() section {
-	return section{"General", []binding{
+func (m *mixer) generalKeys() section {
+	bindings := []binding{
 		{[]string{"?"}, "Help for this tab", "", func(m *mixer) command {
 			m.help, m.helpOff = true, 0
 			return nil
 		}},
 		{[]string{"a"}, "Meters on or off", "", (*mixer).toggleMeters},
 		{[]string{"A"}, "Meter always or only focused", "", (*mixer).toggleMeterAlways},
-	}}
+	}
+	if m.opts.eq {
+		bindings = append(bindings, binding{[]string{"b"}, "Toggle EQ bypass", "", (*mixer).toggleEQBypass})
+	}
+	return section{"General", bindings}
 }
 
 func menuKeys() section {
@@ -171,7 +176,7 @@ func (m *mixer) tabSections() []section {
 	default:
 		own = []section{volumeKeys(m.opts)}
 	}
-	general := generalKeys()
+	general := m.generalKeys()
 	general.bindings = append(general.bindings, m.quitKeys.bindings...)
 	var sections []section
 	if m.tab == tabEQ {
