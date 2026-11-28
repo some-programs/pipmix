@@ -346,7 +346,7 @@ func (m *mixer) tabLayout(t tab) tabLayout {
 		items:     items,
 		focus:     m.focusIndex(t, items),
 		portWidth: m.portWidth(items),
-		outputs:   playbackOutputs(m.snap) > 1,
+		outputs:   m.playbackOutputs() > 1,
 	}
 	// If one stream's label doesn't fit beside its title, all are short.
 	room := m.labelRoom()
@@ -496,15 +496,21 @@ func (m *mixer) titleColumns(width, portW int) (title, port int) {
 	return max(rest, 0), port
 }
 
-// playbackOutputs returns how many nodes playback streams play to.
-func playbackOutputs(s *pw.Snapshot) int {
+// playbackOutputs returns how many nodes playback streams play to,
+// excluding hidden EQ internal streams and mapping the active EQ sink to
+// its target sink.
+func (m *mixer) playbackOutputs() int {
+	eq, eqTarget := m.eqProxyTarget()
 	var seen []uint32
-	for i := range s.Nodes {
-		n := &s.Nodes[i]
-		if n.Class != pw.Playback || n.JACK {
+	for i := range m.snap.Nodes {
+		n := &m.snap.Nodes[i]
+		if n.Class != pw.Playback || n.JACK || m.isEQInternal(n) {
 			continue
 		}
 		for _, id := range n.To {
+			if eq != nil && eqTarget != nil && id == eq.ID {
+				id = eqTarget.ID
+			}
 			if !slices.Contains(seen, id) {
 				seen = append(seen, id)
 			}
@@ -540,6 +546,9 @@ func (m *mixer) streamLabel(it item, outputs, short bool) string {
 	other := snapNode(m.snap, ids[0])
 	if other == nil {
 		return ""
+	}
+	if eq, eqTarget := m.eqProxyTarget(); eq != nil && eqTarget != nil && other.ID == eq.ID {
+		other = eqTarget
 	}
 	name := other.Title
 	if short {
