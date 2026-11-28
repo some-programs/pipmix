@@ -86,6 +86,7 @@ const paramInfoRead = 1 << 1
 
 // Param ids (enum spa_param_type).
 const (
+	paramPropInfo    = 1
 	paramProps       = 2
 	paramEnumProfile = 8
 	paramProfile     = 9
@@ -95,9 +96,16 @@ const (
 
 // Object types.
 const (
-	objectProps        = 0x40002
-	objectParamProfile = 0x40007
-	objectParamRoute   = 0x40009
+	objectParamPropInfo = 0x40001
+	objectProps         = 0x40002
+	objectParamProfile  = 0x40007
+	objectParamRoute    = 0x40009
+)
+
+// PropInfo keys (enum spa_prop_info).
+const (
+	propInfoName = 2
+	propInfoType = 3
 )
 
 // Props keys (enum spa_prop).
@@ -105,6 +113,7 @@ const (
 	propMute           = 0x10004
 	propChannelVolumes = 0x10008
 	propChannelMap     = 0x1000b
+	propParams         = 0x80001
 )
 
 // Route keys (enum spa_param_route).
