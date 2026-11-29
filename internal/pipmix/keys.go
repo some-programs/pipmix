@@ -69,6 +69,8 @@ func eqKeys() section {
 		{[]string{"j", "down", "-"}, "Cut by 1 dB", "", func(m *mixer) command { return m.changeEQGain(-eqStep) }},
 		{[]string{"K", "shift+up"}, "Boost by 0.5 dB", "", func(m *mixer) command { return m.changeEQGain(eqFineStep) }},
 		{[]string{"J", "shift+down"}, "Cut by 0.5 dB", "", func(m *mixer) command { return m.changeEQGain(-eqFineStep) }},
+		{[]string{"ctrl+k", "ctrl+up"}, "Shift all bands up 1 dB", "", func(m *mixer) command { return m.shiftAllEQ(eqStep) }},
+		{[]string{"ctrl+j", "ctrl+down"}, "Shift all bands down 1 dB", "", func(m *mixer) command { return m.shiftAllEQ(-eqStep) }},
 		{[]string{"0", "c", "u"}, "Flatten band to 0 dB", "middle click", (*mixer).flattenEQBand},
 		{[]string{"r"}, "Reset all bands to 0 dB", "", (*mixer).resetEQ},
 		{[]string{"p"}, "Load or delete preset", "", (*mixer).openEQPresetMenu},

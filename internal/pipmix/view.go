@@ -235,6 +235,9 @@ func (m *mixer) draw(g *tui.Grid) {
 // must be the only change since.
 func (m *mixer) drawMeters(g *tui.Grid) {
 	if m.tab == tabEQ {
+		if m.menu == nil && m.eqPrompt == nil {
+			m.drawEQMeter(g)
+		}
 		return
 	}
 	if m.menu != nil {
@@ -923,7 +926,12 @@ var (
 	emptyOverStyle = tui.Style{Fg: tui.Red, Attrs: tui.Faint}
 	brightFull     = tui.Style{Fg: tui.BrightGreen}
 	brightOver     = tui.Style{Fg: tui.BrightRed}
+	clipStyle      = tui.Style{Fg: tui.BrightRed, Attrs: tui.Bold}
 )
+
+// isClipping reports whether cubic-scale level or peak v exceeds 0 dBFS by at
+// least ~0.05 dB (so +0.1 dB or more).
+func isClipping(v float64) bool { return v > 1.002 }
 
 // drawBar draws a fader of width cells for volume v, level, and peak on
 // [0, limit].

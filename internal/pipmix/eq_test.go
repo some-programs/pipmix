@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/some-programs/pipmix/internal/pulse"
 	"github.com/some-programs/pipmix/internal/pw"
 	"github.com/some-programs/pipmix/internal/tui"
 )
@@ -215,99 +217,6 @@ func TestEQSaveConfig(t *testing.T) {
 	if !strings.Contains(string(data), `name = eq_band_1 `) || !strings.Contains(string(data), `name = eq_preamp `) {
 		t.Errorf("EQ config not persisted:\n%s", data)
 	}
-}
-
-func TestEQ15BandCurveAndDraw(t *testing.T) {
-	if len(defaultEQBands) != 15 {
-		t.Fatalf("len(defaultEQBands) = %d, want 15", len(defaultEQBands))
-	}
-	confPath, _ := stubEQInstall(t)
-	if _, _, err := installEQ(); err != nil {
-		t.Fatal(err)
-	}
-	bands := make([]pw.EQBand, len(defaultEQBands))
-	for i, b := range defaultEQBands {
-		bands[i] = pw.EQBand{
-			Name:    b.Name,
-			GainKey: b.Name + ":Gain",
-			Freq:    b.Freq,
-			Q:       b.Q,
-			Gain:    0,
-			Min:     -24,
-			Max:     24,
-		}
-	}
-	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
-	snap := eqSnapshot()
-	snap.Nodes[0].EQBands = bands
-	m.snap = snap
-	m.setSize(80, 24)
-	m.handleKey("7")
-
-	// H/L jump 3 bands at a time.
-	m.handleKey("L")
-	if m.eqBand != 3 {
-		t.Fatalf("after L: eqBand = %d, want 3", m.eqBand)
-	}
-	m.handleKey("H")
-	if m.eqBand != 0 {
-		t.Fatalf("after H: eqBand = %d, want 0", m.eqBand)
-	}
-
-	lay, ok := m.eqLayout()
-	if !ok || lay.barRows == 0 {
-		t.Fatalf("15-band layout at 80x24 = (%+v, %v), want active curve", lay, ok)
-	}
-
-	// Freehand mouse drag from band 0 (+6 dB) to band 4 (+6 dB) fits curve at +6 dB across bands 0..4.
-	yPlus6 := lay.yForGain(6.0)
-	m.handleMouse(tui.MouseEvent{Kind: tui.MouseClick, Button: tui.MouseLeft, X: lay.bandX(0), Y: yPlus6})
-	m.handleMouse(tui.MouseEvent{Kind: tui.MouseMotion, Button: tui.MouseLeft, X: lay.bandX(4), Y: yPlus6})
-	m.handleMouse(tui.MouseEvent{Kind: tui.MouseRelease, Button: tui.MouseLeft, X: lay.bandX(4), Y: yPlus6})
-	m.flushEQSave()
-
-	targets := eqBandTargets(m.currentEQ().EQBands)
-	for i := 0; i <= 4; i++ {
-		if math.Abs(targets[i]-6.0) > 0.25 {
-			t.Errorf("freehand drag band %d curve = %.2f dB, want ~6.0 dB", i+1, targets[i])
-		}
-	}
-
-	data, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), `name = eq_preamp label = mixer`) {
-		t.Errorf("saved config missing eq_preamp node:\n%s", data)
-	}
-	if strings.Contains(string(data), `"Gain 1" = 1.0000`) {
-		t.Errorf("saved config did not attenuate eq_preamp for +6 dB boost:\n%s", data)
-	}
-
-	// Drawing a flat +6 dB line across all 15 bands produces a smooth flat response.
-	flat := make([]float64, len(bands))
-	for i := range flat {
-		flat[i] = 6.0
-	}
-	m.setEQTargets(m.currentEQ(), flat)
-	lo, hi := eqCurveRange(m.currentEQ().EQBands)
-	if lo < 5.5 || hi > 6.5 {
-		t.Errorf("flat +6 dB curve range = [%.2f, %.2f] dB, want within [5.5, 6.5]", lo, hi)
-	}
-
-	// Curve renders cleanly at 80x24 with Braille glyphs, auto-gain readout, and endpoint freq labels.
-	bands[8].Gain = 6.0 // 1 kHz
-	view := ansi.Strip(m.view())
-	hasBraille := false
-	for _, r := range view {
-		if r >= 0x2800 && r <= 0x28FF {
-			hasBraille = true
-			break
-		}
-	}
-	if !hasBraille || !strings.Contains(view, "25") || !strings.Contains(view, "16k") || !strings.Contains(view, "auto-gain -") {
-		t.Errorf("15-band curve view missing Braille curve, auto-gain, or frequency axis:\n%s", view)
-	}
 
 	// Selecting Speakers via the output menu persists target.object by node.name.
 	m.handleKey("o")
@@ -419,5 +328,152 @@ func TestEQPresets(t *testing.T) {
 	}
 	if presets, err := loadEQPresets(); err != nil || len(presets) != 0 {
 		t.Fatalf("presets after delete = %v, %v; want empty", presets, err)
+	}
+}
+
+func TestEQMeterAndClip(t *testing.T) {
+	m := newMixer(pw.NewClient(nil), nil, pulse.NewMeter(nil, 0), quitKeys(), defaultOptions())
+	m.snap = eqSnapshot()
+	m.setSize(90, 24)
+	m.handleKey("7")
+
+	targets := m.meterTargets()
+	if _, ok := targets[20]; !ok || len(targets) != 1 {
+		t.Fatalf("EQ tab meter targets = %v, want only target sink 20", targets)
+	}
+
+	// Simulate post-EQ clipping (linear peak 2.0 => +6.0 dB).
+	now := time.Now()
+	m.setLevels(&pulse.Snapshot{
+		Averages: map[uint32][]float64{20: {1.5, 1.5}},
+		Peaks:    map[uint32][]float64{20: {2.0, 2.0}},
+	}, now)
+	m.setLevels(&pulse.Snapshot{
+		Averages: map[uint32][]float64{20: {1.5, 1.5}},
+		Peaks:    map[uint32][]float64{20: {2.0, 2.0}},
+	}, now.Add(fadeIn))
+
+	view := ansi.Strip(m.view())
+	if !strings.Contains(view, "Output") || !strings.Contains(view, "CLIP  +6.0 dB") {
+		t.Errorf("EQ tab missing Output meter or CLIP readout:\n%s", view)
+	}
+}
+
+func TestEQShiftAll(t *testing.T) {
+	confPath, _ := stubEQInstall(t)
+	if _, _, err := installEQ(); err != nil {
+		t.Fatal(err)
+	}
+	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
+	m.snap = eqSnapshot() // gains: +3.0, 0.0, -4.5
+	m.setSize(90, 24)
+	m.handleKey("7")
+
+	before := eqBandTargets(m.currentEQ().EQBands)
+
+	// Shift all bands down 1 dB with ctrl+down.
+	m.handleKey("ctrl+down")
+	m.flushEQSave()
+	after := eqBandTargets(m.currentEQ().EQBands)
+	for i := range before {
+		if math.Abs((after[i]-before[i])+1.0) > 0.15 {
+			t.Errorf("band %d target after ctrl+down = %.2f (was %.2f), want -1.0 dB", i+1, after[i], before[i])
+		}
+	}
+	if _, err := os.ReadFile(confPath); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEQ15BandCurveAndDraw(t *testing.T) {
+	if len(defaultEQBands) != 15 {
+		t.Fatalf("len(defaultEQBands) = %d, want 15", len(defaultEQBands))
+	}
+	confPath, _ := stubEQInstall(t)
+	if _, _, err := installEQ(); err != nil {
+		t.Fatal(err)
+	}
+	bands := make([]pw.EQBand, len(defaultEQBands))
+	for i, b := range defaultEQBands {
+		bands[i] = pw.EQBand{
+			Name:    b.Name,
+			GainKey: b.Name + ":Gain",
+			Freq:    b.Freq,
+			Q:       b.Q,
+			Gain:    0,
+			Min:     -24,
+			Max:     24,
+		}
+	}
+	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
+	snap := eqSnapshot()
+	snap.Nodes[0].EQBands = bands
+	m.snap = snap
+	m.setSize(80, 24)
+	m.handleKey("7")
+
+	// H/L jump 3 bands at a time.
+	m.handleKey("L")
+	if m.eqBand != 3 {
+		t.Fatalf("after L: eqBand = %d, want 3", m.eqBand)
+	}
+	m.handleKey("H")
+	if m.eqBand != 0 {
+		t.Fatalf("after H: eqBand = %d, want 0", m.eqBand)
+	}
+
+	lay, ok := m.eqLayout()
+	if !ok || lay.barRows == 0 {
+		t.Fatalf("15-band layout at 80x24 = (%+v, %v), want active curve", lay, ok)
+	}
+
+	// Freehand mouse drag from band 0 (+6 dB) to band 4 (+6 dB) fits curve at +6 dB across bands 0..4.
+	yPlus6 := lay.yForGain(6.0)
+	m.handleMouse(tui.MouseEvent{Kind: tui.MouseClick, Button: tui.MouseLeft, X: lay.bandX(0), Y: yPlus6})
+	m.handleMouse(tui.MouseEvent{Kind: tui.MouseMotion, Button: tui.MouseLeft, X: lay.bandX(4), Y: yPlus6})
+	m.handleMouse(tui.MouseEvent{Kind: tui.MouseRelease, Button: tui.MouseLeft, X: lay.bandX(4), Y: yPlus6})
+	m.flushEQSave()
+
+	targets := eqBandTargets(m.currentEQ().EQBands)
+	for i := 0; i <= 4; i++ {
+		if math.Abs(targets[i]-6.0) > 0.25 {
+			t.Errorf("freehand drag band %d curve = %.2f dB, want ~6.0 dB", i+1, targets[i])
+		}
+	}
+
+	data, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `name = eq_preamp label = mixer`) {
+		t.Errorf("saved config missing eq_preamp node:\n%s", data)
+	}
+	if strings.Contains(string(data), `"Gain 1" = 1.0000`) {
+		t.Errorf("saved config did not attenuate eq_preamp for +6 dB boost:\n%s", data)
+	}
+
+	// Drawing a flat +6 dB line across all 15 bands produces a smooth flat response.
+	flat := make([]float64, len(bands))
+	for i := range flat {
+		flat[i] = 6.0
+	}
+	m.setEQTargets(m.currentEQ(), flat)
+	lo, hi := eqCurveRange(m.currentEQ().EQBands)
+	if lo < 5.5 || hi > 6.5 {
+		t.Errorf("flat +6 dB curve range = [%.2f, %.2f] dB, want within [5.5, 6.5]", lo, hi)
+	}
+
+	// Curve renders cleanly at 80x24 with Braille glyphs, auto-gain readout, and endpoint freq labels.
+	bands[8].Gain = 6.0 // 1 kHz
+	view := ansi.Strip(m.view())
+	hasBraille := false
+	for _, r := range view {
+		if r >= 0x2800 && r <= 0x28FF {
+			hasBraille = true
+			break
+		}
+	}
+	if !hasBraille || !strings.Contains(view, "25") || !strings.Contains(view, "16k") || !strings.Contains(view, "auto-gain -") {
+		t.Errorf("15-band curve view missing Braille curve, auto-gain, or frequency axis:\n%s", view)
 	}
 }

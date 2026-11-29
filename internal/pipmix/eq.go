@@ -207,6 +207,7 @@ func (m *mixer) drawEQ(g *tui.Grid, h int) {
 	if len(nodes) > 1 {
 		p.Text(fmt.Sprintf("  (%d/%d)", idx+1, len(nodes)), dimStyle)
 	}
+	m.drawEQMeter(g)
 
 	lay, ok := m.eqLayout()
 	if !ok {
@@ -309,6 +310,64 @@ func drawEQFreqAxis(g *tui.Grid, lay eqLayout, band, y int) {
 		prevEnd = end
 	}
 	drawTick(lastIdx, lastLabel, lastStart, lastEnd)
+}
+
+// eqMeterNode returns the PipeWire node whose output level is shown on the
+// EQ tab: the target hardware sink when routed, otherwise the EQ node itself.
+func (m *mixer) eqMeterNode() *pw.Node {
+	eq := m.currentEQ()
+	if eq == nil {
+		return nil
+	}
+	if out := m.eqTargetSink(eq); out != nil {
+		return out
+	}
+	return eq
+}
+
+// drawEQMeter draws the live post-EQ output meter and dBFS / CLIP readout on
+// the row below the EQ header.
+func (m *mixer) drawEQMeter(g *tui.Grid) {
+	if !m.showMeters() || m.listHeight() < 2 {
+		return
+	}
+	target := m.eqMeterNode()
+	if target == nil {
+		return
+	}
+	const (
+		axisW    = 8
+		readoutW = 15 // "  CLIP +12.3 dB"
+	)
+	barStart := contentX + axisW
+	rightEdge := m.width - 2
+	barW := rightEdge - barStart - readoutW
+	if barW < 8 {
+		return
+	}
+	y := listTop + 1
+	lp := g.Pen(contentX, y, barStart-1)
+	lp.Text(fmt.Sprintf("%7s", "Output"), dimStyle)
+
+	it := item{id: target.ID, node: target}
+	level := m.level(it, -1)
+	peak := m.peak(it, -1)
+	mp := g.Pen(barStart, y, barStart+barW)
+	drawMeterBar(&mp, level, peak, barW, m.opts.limit, m.showMeters())
+
+	rp := g.Pen(barStart+barW, y, rightEdge)
+	v := max(level, peak)
+	switch {
+	case isClipping(v):
+		db := 60 * math.Log10(v)
+		rp.Text(fmt.Sprintf("  CLIP %+5.1f dB", db), clipStyle)
+	case v > 0.001:
+		db := 60 * math.Log10(v)
+		rp.Text(fmt.Sprintf("%12.1f dB", db), dimStyle)
+	default:
+		rp.Pad(plain)
+	}
+	rp.Pad(plain)
 }
 
 func (m *mixer) drawNoEQ(g *tui.Grid, h int) {
@@ -414,6 +473,18 @@ func (m *mixer) changeEQGain(delta float64) command {
 	targets := eqBandTargets(n.EQBands)
 	targets[idx] = math.Round((targets[idx]+delta)*10) / 10
 	targets[idx] = max(-eqScale, min(targets[idx], eqScale))
+	return m.setEQTargets(n, targets)
+}
+
+func (m *mixer) shiftAllEQ(delta float64) command {
+	n := m.currentEQ()
+	if n == nil || len(n.EQBands) == 0 {
+		return notify("No PipeWire equalizer found")
+	}
+	targets := eqBandTargets(n.EQBands)
+	for i := range targets {
+		targets[i] = max(-eqScale, min(math.Round((targets[i]+delta)*10)/10, eqScale))
+	}
 	return m.setEQTargets(n, targets)
 }
 
