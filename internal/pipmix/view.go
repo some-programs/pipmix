@@ -25,6 +25,7 @@ var (
 	defaultTagStyle = tui.Style{Fg: tui.Cyan}
 	errorStyle      = tui.Style{Fg: tui.Red, Attrs: tui.Bold}
 	barFullStyle    = tui.Style{Fg: tui.Green}
+	barKnobStyle    = plain
 	barOverStyle    = tui.Style{Fg: tui.Red}
 	menuCursorStyle = tui.Style{Attrs: tui.Reverse}
 )
@@ -806,7 +807,9 @@ func (m *mixer) drawChannelBar(p *tui.Pen, it item, i int) {
 
 const (
 	faderFull  = "▓"
-	faderKnob  = "█"
+	faderLit   = "█"
+	faderKnob  = "▌"
+	faderUnity = "█"
 	faderEmpty = "░"
 )
 
@@ -880,9 +883,9 @@ func drawMeterBar(p *tui.Pen, level, peak float64, width int, limit float64, met
 		}
 		switch {
 		case i == pk-1:
-			return faderKnob, bright
+			return faderLit, bright
 		case i < lit:
-			return faderKnob, full
+			return faderLit, full
 		default:
 			return faderEmpty, dimStyle
 		}
@@ -903,42 +906,84 @@ func drawBar(p *tui.Pen, v, level, peak float64, width int, limit float64, muted
 	}
 	knob := knobCell(v, limit, width)
 	hundred := knobCell(1, limit, width)
+	knobGlyph := faderKnob
+	if knob == hundred {
+		knobGlyph = faderUnity
+	}
 	if muted {
 		p.Repeat(faderFull, knob, dimStyle)
-		p.Repeat(faderKnob, 1, dimStyle)
+		p.Repeat(knobGlyph, 1, dimStyle)
 		p.Repeat(faderEmpty, width-knob-1, dimStyle)
 		return
-	}
-	knobStyle := barFullStyle
-	if knob > hundred {
-		knobStyle = barOverStyle
 	}
 	lit, pk := 0, 0
 	if metered {
 		if level > 0 {
-			lit = min(knobCell(level, limit, width), knob)
+			lit = knobCell(level, limit, width)
 		}
 		if peak > 0 {
-			pk = min(knobCell(peak, limit, width), knob)
+			pk = knobCell(peak, limit, width)
 		}
 	}
-	drawBarRuns(p, knob, hundred, lit, pk, func(i int) (string, tui.Style) {
+	leftLit := min(lit, knob)
+	leftPk := 0
+	if pk <= knob {
+		leftPk = pk
+	}
+	drawBarRuns(p, knob, hundred, leftLit, leftPk, func(i int) (string, tui.Style) {
 		full, bright := barFullStyle, brightFull
 		if i > hundred {
 			full, bright = barOverStyle, brightOver
 		}
 		switch {
-		case i == pk-1:
-			return faderKnob, bright
-		case i < lit:
-			return faderKnob, full
+		case i == leftPk-1:
+			return faderLit, bright
+		case i < leftLit:
+			return faderLit, full
 		default:
 			return faderFull, full
 		}
 	})
-	p.Repeat(faderKnob, 1, knobStyle)
-	p.Repeat(faderEmpty, max(knob+1, hundred+1)-(knob+1), dimStyle)
-	p.Repeat(faderEmpty, width-max(knob+1, hundred+1), emptyOverStyle)
+	knobStyle := barKnobStyle
+	if metered {
+		fullBg, brightBg := barFullStyle.Fg, brightFull.Fg
+		if knob > hundred {
+			fullBg, brightBg = barOverStyle.Fg, brightOver.Fg
+		}
+		switch {
+		case peak > 0 && (pk-1 == knob || knob == width-1 && pk == knob):
+			knobStyle.Bg = brightBg
+		case level > 0 && knob <= lit:
+			knobStyle.Bg = fullBg
+		}
+	}
+	p.Repeat(knobGlyph, 1, knobStyle)
+	start := knob + 1
+	tail := width - start
+	if tail <= 0 {
+		return
+	}
+	tailLit := max(0, lit-start)
+	tailPk := max(0, pk-start)
+	if tailLit == 0 && tailPk == 0 {
+		p.Repeat(faderEmpty, max(start, hundred+1)-start, dimStyle)
+		p.Repeat(faderEmpty, width-max(start, hundred+1), emptyOverStyle)
+		return
+	}
+	drawBarRuns(p, tail, hundred-start, tailLit, tailPk, func(j int) (string, tui.Style) {
+		full, bright, empty := barFullStyle, brightFull, dimStyle
+		if start+j > hundred {
+			full, bright, empty = barOverStyle, brightOver, emptyOverStyle
+		}
+		switch {
+		case j == tailPk-1:
+			return faderLit, bright
+		case j < tailLit:
+			return faderLit, full
+		default:
+			return faderEmpty, empty
+		}
+	})
 }
 
 func knobCell(v, limit float64, width int) int {

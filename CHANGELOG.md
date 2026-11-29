@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Changed the fader knob to a neutral indicator with live metering continuing past the knob.
 - Removed the `-meter.look` / `[meter] look` option (`shade` and `dot` meter styles).
 
 ## v0.8.0 - 2026-11-28

@@ -42,6 +42,7 @@ const (
 // Style is how a cell looks. The zero Style is the terminal's default.
 type Style struct {
 	Fg             Color
+	Bg             Color
 	Attrs          Attr
 	UnderlineColor Color
 }
@@ -66,6 +67,15 @@ func appendSGR(b []byte, s Style) []byte {
 	default:
 		b = append(b, ';')
 		b = strconv.AppendInt(b, int64(90+c-8), 10)
+	}
+	switch c := int(s.Bg) - 1; {
+	case c < 0:
+	case c < 8:
+		b = append(b, ';')
+		b = strconv.AppendInt(b, int64(40+c), 10)
+	default:
+		b = append(b, ';')
+		b = strconv.AppendInt(b, int64(100+c-8), 10)
 	}
 	if s.UnderlineColor != Default {
 		b = append(b, ";58;5;"...)
