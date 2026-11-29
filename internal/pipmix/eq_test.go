@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/some-programs/pipmix/internal/pulse"
 	"github.com/some-programs/pipmix/internal/pw"
 	"github.com/some-programs/pipmix/internal/tui"
 )
@@ -171,7 +173,7 @@ func TestEQDisabled(t *testing.T) {
 	m.snap = eqSnapshot()
 	m.setSize(90, 24)
 
-	firstLine := strings.SplitN(ansi.Strip(m.view()), "\n", 2)[0]
+	firstLine, _, _ := strings.Cut(ansi.Strip(m.view()), "\n")
 	if strings.Contains(firstLine, "EQ") {
 		t.Errorf("tab bar still shows EQ: %q", firstLine)
 	}
@@ -214,6 +216,172 @@ func TestEQSaveConfig(t *testing.T) {
 	}
 	if !strings.Contains(string(data), `name = eq_band_1 `) || !strings.Contains(string(data), `name = eq_preamp `) {
 		t.Errorf("EQ config not persisted:\n%s", data)
+	}
+
+	// Selecting Speakers via the output menu persists target.object by node.name.
+	m.handleKey("o")
+	m.handleKey("j") // Headphones
+	m.handleKey("j") // Speakers
+	m.handleKey("enter")
+	data, err = os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `target.object = "alsa_output.speakers"`) {
+		t.Errorf("target.object not persisted in config:\n%s", data)
+	}
+}
+
+func TestEQStreamLabels(t *testing.T) {
+	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
+	snap := eqSnapshot()
+	snap.Nodes = append(snap.Nodes, pw.Node{
+		ID:       30,
+		Class:    pw.Playback,
+		Title:    "mpd",
+		Active:   true,
+		To:       []uint32{10},
+		Channels: []pw.Channel{{Name: "FL", Volume: 1.5}, {Name: "FR", Volume: 1.5}},
+	})
+	m.snap = snap
+	m.setSize(90, 24)
+
+	if got := m.playbackOutputs(); got != 1 {
+		t.Fatalf("playbackOutputs with single stream via EQ = %d, want 1", got)
+	}
+	if view := ansi.Strip(m.view()); strings.Contains(view, "Equalizer Sink") {
+		t.Errorf("Default tab leaked hidden Equalizer Sink label:\n%s", view)
+	}
+
+	snap.Nodes = append(snap.Nodes, pw.Node{
+		ID:       31,
+		Class:    pw.Playback,
+		Title:    "browser",
+		Active:   true,
+		To:       []uint32{21},
+		Channels: []pw.Channel{{Name: "FL", Volume: 1.0}, {Name: "FR", Volume: 1.0}},
+	})
+	if got := m.playbackOutputs(); got != 2 {
+		t.Fatalf("playbackOutputs with EQ + Speakers = %d, want 2", got)
+	}
+	view := ansi.Strip(m.view())
+	if strings.Contains(view, "Equalizer Sink") {
+		t.Errorf("view leaked Equalizer Sink instead of target sink:\n%s", view)
+	}
+	if !strings.Contains(view, "Headphones") || !strings.Contains(view, "Speakers") {
+		t.Errorf("view missing mapped target sink labels:\n%s", view)
+	}
+}
+
+func TestEQPresets(t *testing.T) {
+	stubEQInstall(t)
+	origPresets := eqPresetsPath
+	t.Cleanup(func() { eqPresetsPath = origPresets })
+	presetsFile := filepath.Join(t.TempDir(), "eq-presets.toml")
+	eqPresetsPath = func() (string, error) { return presetsFile, nil }
+
+	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
+	m.snap = eqSnapshot()
+	m.setSize(90, 24)
+	m.handleKey("7")
+
+	// Save a preset via the inline prompt.
+	m.handleKey("s")
+	for _, k := range []string{"W", "a", "r", "m", "x", "backspace", "enter"} {
+		m.handleKey(k)
+	}
+	if m.eqPreset != "Warm" || m.eqPresetDirty {
+		t.Fatalf("after save: preset=%q dirty=%v, want Warm/false", m.eqPreset, m.eqPresetDirty)
+	}
+
+	// Tweaking marks dirty; loading from preset menu clears dirty.
+	m.handleKey("k")
+	if !m.eqPresetDirty {
+		t.Fatal("expected eqPresetDirty after band adjustment")
+	}
+	m.handleKey("p")
+	if m.menu == nil || m.menu.kind != menuEQPreset || len(m.menu.items) != 2 || m.menu.items[0].target != "" {
+		t.Fatalf("preset menu = %+v", m.menu)
+	}
+	if cmd := m.handleKey("enter"); cmd != nil {
+		cmd()
+	}
+	if m.eqPreset != "Warm" || m.eqPresetDirty {
+		t.Fatalf("after load: preset=%q dirty=%v", m.eqPreset, m.eqPresetDirty)
+	}
+
+	// Rename preset via cursor keys (Warm -> Bass).
+	m.handleKey("p")
+	m.handleKey("r")
+	for _, k := range []string{"left", "left", "left", "left", "ctrl+k", "B", "a", "s", "s", "enter"} {
+		m.handleKey(k)
+	}
+	if m.eqPreset != "Bass" {
+		t.Fatalf("after rename: preset=%q, want Bass", m.eqPreset)
+	}
+
+	// Delete preset leaves only Flat (reset) and empties storage.
+	m.handleKey("p")
+	m.handleKey("d")
+	if m.menu == nil || len(m.menu.items) != 1 || m.eqPreset != "" {
+		t.Fatalf("after delete: menu=%+v preset=%q, want only Flat/empty", m.menu, m.eqPreset)
+	}
+	if presets, err := loadEQPresets(); err != nil || len(presets) != 0 {
+		t.Fatalf("presets after delete = %v, %v; want empty", presets, err)
+	}
+}
+
+func TestEQMeterAndClip(t *testing.T) {
+	m := newMixer(pw.NewClient(nil), nil, pulse.NewMeter(nil, 0), quitKeys(), defaultOptions())
+	m.snap = eqSnapshot()
+	m.setSize(90, 24)
+	m.handleKey("7")
+
+	targets := m.meterTargets()
+	if _, ok := targets[20]; !ok || len(targets) != 1 {
+		t.Fatalf("EQ tab meter targets = %v, want only target sink 20", targets)
+	}
+
+	// Simulate post-EQ clipping (linear peak 2.0 => +6.0 dB).
+	now := time.Now()
+	m.setLevels(&pulse.Snapshot{
+		Averages: map[uint32][]float64{20: {1.5, 1.5}},
+		Peaks:    map[uint32][]float64{20: {2.0, 2.0}},
+	}, now)
+	m.setLevels(&pulse.Snapshot{
+		Averages: map[uint32][]float64{20: {1.5, 1.5}},
+		Peaks:    map[uint32][]float64{20: {2.0, 2.0}},
+	}, now.Add(fadeIn))
+
+	view := ansi.Strip(m.view())
+	if !strings.Contains(view, "Output") || !strings.Contains(view, "CLIP  +6.0 dB") {
+		t.Errorf("EQ tab missing Output meter or CLIP readout:\n%s", view)
+	}
+}
+
+func TestEQShiftAll(t *testing.T) {
+	confPath, _ := stubEQInstall(t)
+	if _, _, err := installEQ(); err != nil {
+		t.Fatal(err)
+	}
+	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
+	m.snap = eqSnapshot() // gains: +3.0, 0.0, -4.5
+	m.setSize(90, 24)
+	m.handleKey("7")
+
+	before := eqBandTargets(m.currentEQ().EQBands, m.eqSampleRate())
+
+	// Shift all bands down 1 dB with ctrl+down.
+	m.handleKey("ctrl+down")
+	m.flushEQSave()
+	after := eqBandTargets(m.currentEQ().EQBands, m.eqSampleRate())
+	for i := range before {
+		if math.Abs((after[i]-before[i])+1.0) > 0.15 {
+			t.Errorf("band %d target after ctrl+down = %.2f (was %.2f), want -1.0 dB", i+1, after[i], before[i])
+		}
+	}
+	if _, err := os.ReadFile(confPath); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -363,119 +531,5 @@ func TestEQ15BandCurveAndDraw(t *testing.T) {
 	view = ansi.Strip(m.view())
 	if !strings.Contains(view, "auto-gain off (no eq_preamp)") {
 		t.Errorf("missing generic auto-gain off hint:\n%s", view)
-	}
-	m.snap.Nodes[0].Name = eqNodeName
-	m.snap.Nodes[0].HasEQPreamp = true
-
-	// Selecting Speakers via the output menu persists target.object by node.name.
-	m.handleKey("o")
-	m.handleKey("j") // Headphones
-	m.handleKey("j") // Speakers
-	m.handleKey("enter")
-	data, err = os.ReadFile(confPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), `target.object = "alsa_output.speakers"`) {
-		t.Errorf("target.object not persisted in config:\n%s", data)
-	}
-}
-
-func TestEQStreamLabels(t *testing.T) {
-	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
-	snap := eqSnapshot()
-	snap.Nodes = append(snap.Nodes, pw.Node{
-		ID:       30,
-		Class:    pw.Playback,
-		Title:    "mpd",
-		Active:   true,
-		To:       []uint32{10},
-		Channels: []pw.Channel{{Name: "FL", Volume: 1.5}, {Name: "FR", Volume: 1.5}},
-	})
-	m.snap = snap
-	m.setSize(90, 24)
-
-	if got := m.playbackOutputs(); got != 1 {
-		t.Fatalf("playbackOutputs with single stream via EQ = %d, want 1", got)
-	}
-	if view := ansi.Strip(m.view()); strings.Contains(view, "Equalizer Sink") {
-		t.Errorf("Default tab leaked hidden Equalizer Sink label:\n%s", view)
-	}
-
-	snap.Nodes = append(snap.Nodes, pw.Node{
-		ID:       31,
-		Class:    pw.Playback,
-		Title:    "browser",
-		Active:   true,
-		To:       []uint32{21},
-		Channels: []pw.Channel{{Name: "FL", Volume: 1.0}, {Name: "FR", Volume: 1.0}},
-	})
-	if got := m.playbackOutputs(); got != 2 {
-		t.Fatalf("playbackOutputs with EQ + Speakers = %d, want 2", got)
-	}
-	view := ansi.Strip(m.view())
-	if strings.Contains(view, "Equalizer Sink") {
-		t.Errorf("view leaked Equalizer Sink instead of target sink:\n%s", view)
-	}
-	if !strings.Contains(view, "Headphones") || !strings.Contains(view, "Speakers") {
-		t.Errorf("view missing mapped target sink labels:\n%s", view)
-	}
-}
-
-func TestEQPresets(t *testing.T) {
-	stubEQInstall(t)
-	origPresets := eqPresetsPath
-	t.Cleanup(func() { eqPresetsPath = origPresets })
-	presetsFile := filepath.Join(t.TempDir(), "eq-presets.toml")
-	eqPresetsPath = func() (string, error) { return presetsFile, nil }
-
-	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
-	m.snap = eqSnapshot()
-	m.setSize(90, 24)
-	m.handleKey("7")
-
-	// Save a preset via the inline prompt.
-	m.handleKey("s")
-	for _, k := range []string{"W", "a", "r", "m", "x", "backspace", "enter"} {
-		m.handleKey(k)
-	}
-	if m.eqPreset != "Warm" || m.eqPresetDirty {
-		t.Fatalf("after save: preset=%q dirty=%v, want Warm/false", m.eqPreset, m.eqPresetDirty)
-	}
-
-	// Tweaking marks dirty; loading from preset menu clears dirty.
-	m.handleKey("k")
-	if !m.eqPresetDirty {
-		t.Fatal("expected eqPresetDirty after band adjustment")
-	}
-	m.handleKey("p")
-	if m.menu == nil || m.menu.kind != menuEQPreset || len(m.menu.items) != 2 || m.menu.items[0].target != "" {
-		t.Fatalf("preset menu = %+v", m.menu)
-	}
-	if cmd := m.handleKey("enter"); cmd != nil {
-		cmd()
-	}
-	if m.eqPreset != "Warm" || m.eqPresetDirty {
-		t.Fatalf("after load: preset=%q dirty=%v", m.eqPreset, m.eqPresetDirty)
-	}
-
-	// Rename preset via cursor keys (Warm -> Bass).
-	m.handleKey("p")
-	m.handleKey("r")
-	for _, k := range []string{"left", "left", "left", "left", "ctrl+k", "B", "a", "s", "s", "enter"} {
-		m.handleKey(k)
-	}
-	if m.eqPreset != "Bass" {
-		t.Fatalf("after rename: preset=%q, want Bass", m.eqPreset)
-	}
-
-	// Delete preset leaves only Flat (reset) and empties storage.
-	m.handleKey("p")
-	m.handleKey("d")
-	if m.menu == nil || len(m.menu.items) != 1 || m.eqPreset != "" {
-		t.Fatalf("after delete: menu=%+v preset=%q, want only Flat/empty", m.menu, m.eqPreset)
-	}
-	if presets, err := loadEQPresets(); err != nil || len(presets) != 0 {
-		t.Fatalf("presets after delete = %v, %v; want empty", presets, err)
 	}
 }
