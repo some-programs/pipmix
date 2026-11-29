@@ -12,7 +12,7 @@
 - Changed metering to run only for active streams and to read recording levels from their source.
 - Fixed `-version` and `-version.info` so they only read command-line flags, ignoring `PIPMIX_VERSION` and invalid config files.
 
-## v0.7.6q - 2026-11-26
+## v0.7.6 - 2026-11-26
 
 - Added `-version` and `-version.info` flags.
 
