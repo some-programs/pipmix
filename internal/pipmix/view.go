@@ -797,11 +797,11 @@ func (m *mixer) drawChannel(p *tui.Pen, y int, it item, i int, focused bool) {
 func (m *mixer) drawChannelBar(p *tui.Pen, it item, i int) {
 	n := it.node
 	if n.JACK {
-		drawMeterBar(p, m.level(it, i), m.peak(it, i), m.barWidth(), m.opts.limit, m.look())
+		drawMeterBar(p, m.level(it, i), m.peak(it, i), m.barWidth(), m.opts.limit, m.showMeters())
 		return
 	}
 	c := n.Channels[max(i, 0)]
-	drawBar(p, c.Volume, m.level(it, i), m.peak(it, i), m.barWidth(), m.opts.limit, n.Mute, m.look())
+	drawBar(p, c.Volume, m.level(it, i), m.peak(it, i), m.barWidth(), m.opts.limit, n.Mute, m.showMeters())
 }
 
 const (
@@ -812,11 +812,11 @@ const (
 
 // drawBarRuns calls p.Repeat for each contiguous run in [0, n), splitting
 // only at the positions where cell(i) can change.
-func drawBarRuns(p *tui.Pen, n, hundred, lit, pk int, look meterLook, cell func(i int) (string, tui.Style)) {
+func drawBarRuns(p *tui.Pen, n, hundred, lit, pk int, cell func(i int) (string, tui.Style)) {
 	if n <= 0 {
 		return
 	}
-	var pts [6]int
+	var pts [5]int
 	k := 0
 	add := func(x int) {
 		if x > 0 && x < n {
@@ -827,9 +827,6 @@ func drawBarRuns(p *tui.Pen, n, hundred, lit, pk int, look meterLook, cell func(
 	add(hundred + 1)
 	if lit > 0 {
 		add(lit)
-		if look == meterDot {
-			add(lit - 1)
-		}
 	}
 	if pk > 0 {
 		add(pk - 1)
@@ -858,12 +855,12 @@ func drawBarRuns(p *tui.Pen, n, hundred, lit, pk int, look meterLook, cell func(
 }
 
 // drawMeterBar draws a level meter of width cells without a volume fader.
-func drawMeterBar(p *tui.Pen, level, peak float64, width int, limit float64, look meterLook) {
+func drawMeterBar(p *tui.Pen, level, peak float64, width int, limit float64, metered bool) {
 	if width <= 0 {
 		return
 	}
 	lit, pk := 0, 0
-	if look != meterOff {
+	if metered {
 		if level > 0 {
 			lit = knobCell(level, limit, width)
 		}
@@ -876,15 +873,15 @@ func drawMeterBar(p *tui.Pen, level, peak float64, width int, limit float64, loo
 		return
 	}
 	hundred := knobCell(1, limit, width)
-	drawBarRuns(p, width, hundred, lit, pk, look, func(i int) (string, tui.Style) {
+	drawBarRuns(p, width, hundred, lit, pk, func(i int) (string, tui.Style) {
 		full, bright := barFullStyle, brightFull
 		if i > hundred {
 			full, bright = barOverStyle, brightOver
 		}
 		switch {
-		case i == pk-1, i == lit-1 && look == meterDot:
+		case i == pk-1:
 			return faderKnob, bright
-		case i < lit && (look == meterSolid || look == meterShade):
+		case i < lit:
 			return faderKnob, full
 		default:
 			return faderEmpty, dimStyle
@@ -900,7 +897,7 @@ var (
 
 // drawBar draws a fader of width cells for volume v, level, and peak on
 // [0, limit].
-func drawBar(p *tui.Pen, v, level, peak float64, width int, limit float64, muted bool, look meterLook) {
+func drawBar(p *tui.Pen, v, level, peak float64, width int, limit float64, muted, metered bool) {
 	if width <= 0 {
 		return
 	}
@@ -917,7 +914,7 @@ func drawBar(p *tui.Pen, v, level, peak float64, width int, limit float64, muted
 		knobStyle = barOverStyle
 	}
 	lit, pk := 0, 0
-	if look != meterOff {
+	if metered {
 		if level > 0 {
 			lit = min(knobCell(level, limit, width), knob)
 		}
@@ -925,18 +922,16 @@ func drawBar(p *tui.Pen, v, level, peak float64, width int, limit float64, muted
 			pk = min(knobCell(peak, limit, width), knob)
 		}
 	}
-	drawBarRuns(p, knob, hundred, lit, pk, look, func(i int) (string, tui.Style) {
+	drawBarRuns(p, knob, hundred, lit, pk, func(i int) (string, tui.Style) {
 		full, bright := barFullStyle, brightFull
 		if i > hundred {
 			full, bright = barOverStyle, brightOver
 		}
 		switch {
-		case i == pk-1, i == lit-1 && look == meterDot:
+		case i == pk-1:
 			return faderKnob, bright
-		case i < lit && (look == meterSolid || look == meterShade):
+		case i < lit:
 			return faderKnob, full
-		case look == meterShade:
-			return "▒", full
 		default:
 			return faderFull, full
 		}

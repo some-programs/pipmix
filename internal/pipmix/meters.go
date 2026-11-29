@@ -39,17 +39,6 @@ const (
 	modePeak
 )
 
-type meterLook int
-
-const (
-	meterSolid meterLook = iota
-	meterShade
-	meterDot
-	meterOff
-)
-
-var meterLookFlags = []string{"solid", "shade", "dot"}
-
 type meterMsg struct{}
 
 // waitMeter waits for the next meter snapshot, unless a wait is already
@@ -450,9 +439,6 @@ func (m *mixer) toggleMeters() command {
 	return notify("Meters on")
 }
 
-func (m *mixer) look() meterLook {
-	if m.metersHidden || m.meter == nil || m.metersDisabled() {
-		return meterOff
-	}
-	return m.opts.meterLook
+func (m *mixer) showMeters() bool {
+	return !m.metersHidden && m.meter != nil && !m.metersDisabled()
 }

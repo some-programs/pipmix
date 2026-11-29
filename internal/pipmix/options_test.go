@@ -28,12 +28,12 @@ func TestFlags(t *testing.T) {
 	if err != nil || o != defaultOptions() {
 		t.Errorf("no flags: %+v, %v; want the defaults %+v", o, err, defaultOptions())
 	}
-	o, err = parseOptions("-meter.always", "-meter.rate", "20", "-meter.mode", "peak", "-meter.look", "dot", "-meter.speed", "slowest",
+	o, err = parseOptions("-meter.always", "-meter.rate", "20", "-meter.mode", "peak", "-meter.speed", "slowest",
 		"-meter.peak-hold", "0", "-ui.fps", "30", "-mpris.enable=false", "-dedup.enable=false", "-volume.step", "2.5", "-volume.fine-step", "0.5",
 		"-volume.max", "100", "-ui.tab", "outputs", "-mouse.enable=false", "-jack.enable=false",
 		"-default.recording", "all", "-default.outputs", "active", "-default.inputs", "all")
 	want := options{
-		meters: metersAlways, meterRate: 20, meterMode: modePeak, meterLook: meterDot, smoothing: 4, fps: 30,
+		meters: metersAlways, meterRate: 20, meterMode: modePeak, smoothing: 4, fps: 30,
 		step: 0.025, fineStep: 0.005, limit: 1, tab: tabOutputs, recording: showAll, outputs: showActive, inputs: showAll,
 	}
 	if err != nil || o != want {
@@ -93,8 +93,8 @@ func TestMetersAlways(t *testing.T) {
 	if got := m.meterTargets(); len(got) != 0 {
 		t.Errorf("-meter.enable=false: targets %v, want none", targetKeys(got))
 	}
-	if got := m.look(); got != meterOff {
-		t.Errorf("-meter.enable=false: look %v, want meterOff", got)
+	if m.showMeters() {
+		t.Error("-meter.enable=false: showMeters is true, want false")
 	}
 }
 

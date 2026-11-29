@@ -48,7 +48,6 @@ tab = "outputs"
 always = true
 rate = 25
 mode = "peak"
-look = "dot"
 speed = "slowest"
 peak-hold = "500ms"
 
@@ -86,7 +85,6 @@ dump = true
 		meters:    metersAlways,
 		meterRate: 25,
 		meterMode: modePeak,
-		meterLook: meterDot,
 		smoothing: 4, // slowest
 		peakHold:  500 * time.Millisecond,
 		fps:       30,

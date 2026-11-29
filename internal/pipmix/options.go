@@ -17,7 +17,6 @@ type options struct {
 	meters                meterWhen
 	meterRate             int
 	meterMode             meterMode
-	meterLook             meterLook
 	smoothing             int
 	peakHold              time.Duration
 	fps                   int
@@ -102,7 +101,6 @@ func addFlags(fs *flag.FlagSet) *flagValues {
 	fs.BoolVar(&v.meterAlways, "meter.always", v.meterAlways, "meter while the terminal isn't focused too")
 	fs.IntVar(&v.meterRate, "meter.rate", v.meterRate, "peaks a second per meter, 1 to 200; above ~46 PipeWire may shorten its quantum for all audio")
 	fs.Var(&choice[meterMode]{&v.meterMode, meterModeFlags}, "meter.mode", "meter `mode`: both (the average, and a cell at the peak), average, or peak")
-	fs.Var(&choice[meterLook]{&v.meterLook, meterLookFlags}, "meter.look", "meter `look`: solid, shade (solid on a lighter shade), or dot")
 	fs.Var(&choice[int]{&v.smoothing, smoothingNames}, "meter.speed", "meter `speed`, how fast they follow the music: "+strings.Join(smoothingNames, ", "))
 	fs.DurationVar(&v.peakHold, "meter.peak-hold", v.peakHold, "how long a meter's peak cell holds before it falls")
 	fs.BoolVar(&v.mprisEnable, "mpris.enable", v.mprisEnable, "read MPRIS players on the session bus, which title playback streams with what they play")

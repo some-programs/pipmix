@@ -50,7 +50,6 @@ enable = true     # draw level meters
 always = false    # keep metering when the terminal is unfocused
 rate = 40         # peaks per second per meter (1 to 200)
 mode = "both"     # both, average, or peak
-look = "solid"    # solid, shade, or dot
 speed = "normal"  # fastest, faster, normal, slower, or slowest
 peak-hold = "1s"  # how long the peak indicator holds before falling
 

@@ -101,12 +101,12 @@ func TestMeterTargets(t *testing.T) {
 	if got := m.meterTargets(); len(got) != 0 {
 		t.Errorf("targets with meters off %v, want none", targetKeys(got))
 	}
-	if m.look() != meterOff {
-		t.Errorf("look with meters off %d, want off", m.look())
+	if m.showMeters() {
+		t.Error("showMeters with meters off is true, want false")
 	}
 	m.handleKey("a")
-	if got := m.meterTargets(); len(got) == 0 || m.look() != meterSolid {
-		t.Errorf("a again: targets %v, look %d; want some, solid", targetKeys(got), m.look())
+	if got := m.meterTargets(); len(got) == 0 || !m.showMeters() {
+		t.Errorf("a again: targets %v, showMeters %v; want some, true", targetKeys(got), m.showMeters())
 	}
 }
 
@@ -225,37 +225,33 @@ func TestMeterFocus(t *testing.T) {
 func TestBarLevel(t *testing.T) {
 	for _, tc := range []struct {
 		v, level, peak float64
-		muted          bool
-		look           meterLook
+		muted, metered bool
 		want           string
 	}{
-		{1, 0.5, 0, false, meterSolid, "█████▓▓▓▓▓█░░░░░"},
-		{1, 0.5, 0, false, meterShade, "█████▒▒▒▒▒█░░░░░"},
-		{1, 0.5, 0, false, meterDot, "▓▓▓▓█▓▓▓▓▓█░░░░░"},
-		{1, 0.5, 0, false, meterOff, "▓▓▓▓▓▓▓▓▓▓█░░░░░"},
-		{0.5, 1, 0, false, meterSolid, "██████░░░░░░░░░░"},
-		{1.5, 1.2, 0, false, meterSolid, "████████████▓▓▓█"},
-		{1, 0.3, 0.7, false, meterSolid, "███▓▓▓█▓▓▓█░░░░░"},
-		{1, 0.5, 0, true, meterSolid, "▓▓▓▓▓▓▓▓▓▓█░░░░░"},
+		{1, 0.5, 0, false, true, "█████▓▓▓▓▓█░░░░░"},
+		{1, 0.5, 0, false, false, "▓▓▓▓▓▓▓▓▓▓█░░░░░"},
+		{0.5, 1, 0, false, true, "██████░░░░░░░░░░"},
+		{1.5, 1.2, 0, false, true, "████████████▓▓▓█"},
+		{1, 0.3, 0.7, false, true, "███▓▓▓█▓▓▓█░░░░░"},
+		{1, 0.5, 0, true, true, "▓▓▓▓▓▓▓▓▓▓█░░░░░"},
 	} {
-		got := penText(16, func(p *tui.Pen) { drawBar(p, tc.v, tc.level, tc.peak, 16, 1.5, tc.muted, tc.look) })
+		got := penText(16, func(p *tui.Pen) { drawBar(p, tc.v, tc.level, tc.peak, 16, 1.5, tc.muted, tc.metered) })
 		if got != tc.want {
-			t.Errorf("bar(%v, %v, %v, 16, %v, look %d) = %q, want %q", tc.v, tc.level, tc.peak, tc.muted, tc.look, got, tc.want)
+			t.Errorf("bar(%v, %v, %v, 16, %v, metered %v) = %q, want %q", tc.v, tc.level, tc.peak, tc.muted, tc.metered, got, tc.want)
 		}
 	}
 	for _, tc := range []struct {
 		level, peak float64
-		look        meterLook
+		metered     bool
 		want        string
 	}{
-		{0, 0, meterSolid, "░░░░░░░░░░░░░░░░"},
-		{0.3, 0.7, meterSolid, "███░░░█░░░░░░░░░"},
-		{0.5, 0, meterDot, "░░░░█░░░░░░░░░░░"},
-		{0.5, 0.7, meterOff, "░░░░░░░░░░░░░░░░"},
+		{0, 0, true, "░░░░░░░░░░░░░░░░"},
+		{0.3, 0.7, true, "███░░░█░░░░░░░░░"},
+		{0.5, 0.7, false, "░░░░░░░░░░░░░░░░"},
 	} {
-		got := penText(16, func(p *tui.Pen) { drawMeterBar(p, tc.level, tc.peak, 16, 1.5, tc.look) })
+		got := penText(16, func(p *tui.Pen) { drawMeterBar(p, tc.level, tc.peak, 16, 1.5, tc.metered) })
 		if got != tc.want {
-			t.Errorf("meterBar(%v, %v, 16, look %d) = %q, want %q", tc.level, tc.peak, tc.look, got, tc.want)
+			t.Errorf("meterBar(%v, %v, 16, metered %v) = %q, want %q", tc.level, tc.peak, tc.metered, got, tc.want)
 		}
 	}
 }

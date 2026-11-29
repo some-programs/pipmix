@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Removed the `-meter.look` / `[meter] look` option (`shade` and `dot` meter styles).
+
 ## v0.8.0 - 2026-11-28
 
 - Added `[default]` options (`recording`, `outputs`, `inputs`) to configure what appears on the Default tab, showing active recording streams by default.
