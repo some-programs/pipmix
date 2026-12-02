@@ -177,6 +177,15 @@ var cachedTabSpans = func() [tabCount]tabSpan {
 	return spans
 }()
 
+func (m *mixer) visibleTabCount() tab {
+	if !m.opts.eq {
+		return tabEQ
+	}
+	return tabCount
+}
+
+func (m *mixer) tabSpans() []tabSpan { return cachedTabSpans[:m.visibleTabCount()] }
+
 func tabSpans() []tabSpan { return cachedTabSpans[:] }
 
 // meterRow is a row of the screen that shows a meter.
@@ -200,9 +209,12 @@ func (m *mixer) draw(g *tui.Grid) {
 	}
 	m.drawTabBar(g)
 	h := m.listHeight()
-	if m.help {
+	switch {
+	case m.help:
 		m.drawHelp(g, h)
-	} else {
+	case m.tab == tabEQ:
+		m.drawEQ(g, h)
+	default:
 		m.drawList(g, h)
 	}
 	if status := m.status(); status != nil && m.height > 1 {
@@ -214,11 +226,20 @@ func (m *mixer) draw(g *tui.Grid) {
 	if m.menu != nil {
 		m.drawMenu(g)
 	}
+	if m.eqPrompt != nil {
+		m.drawEQPrompt(g)
+	}
 }
 
 // drawMeters redraws the meters that the last [mixer.draw] drew, which
 // must be the only change since.
 func (m *mixer) drawMeters(g *tui.Grid) {
+	if m.tab == tabEQ {
+		if m.menu == nil && m.eqPrompt == nil {
+			m.drawEQMeter(g)
+		}
+		return
+	}
 	if m.menu != nil {
 		// The menu may cover meters.
 		m.draw(g)
@@ -241,7 +262,7 @@ func (m *mixer) view() string {
 func (m *mixer) drawTabBar(g *tui.Grid) {
 	p := g.Pen(0, 0, m.width)
 	p.AddAttrs(tui.Underline)
-	for _, s := range tabSpans() {
+	for _, s := range m.tabSpans() {
 		style := tabStyle
 		if s.tab == m.tab {
 			style = activeTabStyle
@@ -331,7 +352,7 @@ func (m *mixer) tabLayout(t tab) tabLayout {
 		items:     items,
 		focus:     m.focusIndex(t, items),
 		portWidth: m.portWidth(items),
-		outputs:   playbackOutputs(m.snap) > 1,
+		outputs:   m.playbackOutputs() > 1,
 	}
 	// If one stream's label doesn't fit beside its title, all are short.
 	room := m.labelRoom()
@@ -481,15 +502,21 @@ func (m *mixer) titleColumns(width, portW int) (title, port int) {
 	return max(rest, 0), port
 }
 
-// playbackOutputs returns how many nodes playback streams play to.
-func playbackOutputs(s *pw.Snapshot) int {
+// playbackOutputs returns how many nodes playback streams play to,
+// excluding hidden EQ internal streams and mapping the active EQ sink to
+// its target sink.
+func (m *mixer) playbackOutputs() int {
+	eq, eqTarget := m.eqProxyTarget()
 	var seen []uint32
-	for i := range s.Nodes {
-		n := &s.Nodes[i]
-		if n.Class != pw.Playback || n.JACK {
+	for i := range m.snap.Nodes {
+		n := &m.snap.Nodes[i]
+		if n.Class != pw.Playback || n.JACK || m.isEQInternal(n) {
 			continue
 		}
 		for _, id := range n.To {
+			if eq != nil && eqTarget != nil && id == eq.ID {
+				id = eqTarget.ID
+			}
 			if !slices.Contains(seen, id) {
 				seen = append(seen, id)
 			}
@@ -525,6 +552,9 @@ func (m *mixer) streamLabel(it item, outputs, short bool) string {
 	other := snapNode(m.snap, ids[0])
 	if other == nil {
 		return ""
+	}
+	if eq, eqTarget := m.eqProxyTarget(); eq != nil && eqTarget != nil && other.ID == eq.ID {
+		other = eqTarget
 	}
 	name := other.Title
 	if short {
@@ -896,7 +926,12 @@ var (
 	emptyOverStyle = tui.Style{Fg: tui.Red, Attrs: tui.Faint}
 	brightFull     = tui.Style{Fg: tui.BrightGreen}
 	brightOver     = tui.Style{Fg: tui.BrightRed}
+	clipStyle      = tui.Style{Fg: tui.BrightRed, Attrs: tui.Bold}
 )
+
+// isClipping reports whether cubic-scale level or peak v exceeds 0 dBFS by at
+// least ~0.05 dB (so +0.1 dB or more).
+func isClipping(v float64) bool { return v > 1.002 }
 
 // drawBar draws a fader of width cells for volume v, level, and peak on
 // [0, limit].
@@ -1012,24 +1047,26 @@ func (m *mixer) menuBox() (inner, x, y, w, h int) {
 	return inner, max((m.width-w)/2, 0), listTop + max(m.listHeight()-h, 0)/2, w, h
 }
 
-// drawMenu draws the menu over the screen.
-func (m *mixer) drawMenu(g *tui.Grid) {
-	mn := m.menu
-	inner, x, y, w, h := m.menuBox()
+func drawModalFrame(g *tui.Grid, x, y, w, h int, title string) {
 	edge := func(row int, left, right string) {
 		p := g.Pen(x, y+row, x+w)
 		p.Text(left, plain)
 		p.Repeat("─", w-2, plain)
 		p.Text(right, plain)
 	}
-	row := func(row int, text string, st, pad tui.Style) {
-		p := g.Pen(x, y+row, x+w)
-		p.Text("│ ", plain)
-		p.Fit(text, inner, st, pad)
-		p.Text(" │", plain)
-	}
 	edge(0, "╭", "╮")
-	row(1, mn.title, boldStyle, plain)
+	p := g.Pen(x, y+1, x+w)
+	p.Text("│ ", plain)
+	p.Fit(title, w-4, boldStyle, plain)
+	p.Text(" │", plain)
+	edge(h-1, "╰", "╯")
+}
+
+// drawMenu draws the menu over the screen.
+func (m *mixer) drawMenu(g *tui.Grid) {
+	mn := m.menu
+	inner, x, y, w, h := m.menuBox()
+	drawModalFrame(g, x, y, w, h, mn.title)
 	first, _ := m.menuRows()
 	for r := 2; r < h-1; r++ {
 		i := first + r - 2
@@ -1045,7 +1082,9 @@ func (m *mixer) drawMenu(g *tui.Grid) {
 		case it.dim:
 			st = dimStyle
 		}
-		row(r, mark+it.label, st, st)
+		p := g.Pen(x, y+r, x+w)
+		p.Text("│ ", plain)
+		p.Fit(mark+it.label, inner, st, st)
+		p.Text(" │", plain)
 	}
-	edge(h-1, "╰", "╯")
 }

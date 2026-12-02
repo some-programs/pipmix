@@ -46,9 +46,24 @@ type Node struct {
 	// out level meters.
 	From, To []uint32
 
+	// EQBands lists equalizer bands exposed by a PipeWire filter-chain node,
+	// ordered by frequency.
+	EQBands []EQBand
+
 	// Target is the default metadata's target.object for this node (a sink's
 	// object.serial or node.name), or "" when not pinned.
 	Target string
+}
+
+// An EQBand is one equalizer band on a filter-chain node.
+type EQBand struct {
+	Name    string  // filter node name, e.g. "eq_band_1"
+	GainKey string  // SPA_PROP_params key for Gain, e.g. "eq_band_1:Gain"
+	Freq    float64 // center/corner frequency in Hz, or 0 if unknown
+	Q       float64 // Q factor, or 0 if unknown
+	Gain    float64 // gain in dB
+	Min     float64 // minimum gain in dB
+	Max     float64 // maximum gain in dB
 }
 
 // PropProcessName is the property in Node.Props that names the local

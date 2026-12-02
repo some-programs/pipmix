@@ -86,9 +86,14 @@ type node struct {
 	channels       []uint32          // channel map positions (e.g. FL, FR)
 	mute           bool              // true if node is muted
 	state          State             // processing state from last Node::info event
-	pendingVolumes []float32         // last volume set by client while pending
-	pendingMute    *bool             // last mute state set by client while pending
-	pendingUntil   time.Time         // deadline until client pending values win
+	pendingVolumes []float32          // last volume set by client while pending
+	pendingMute    *bool              // last mute state set by client while pending
+	pendingUntil   time.Time          // deadline until client pending values win
+	controlParams  map[string]float32 // SPA_PROP_params float controls, e.g. "eq_band_1:Gain"
+	controlOrder   []string           // insertion order of controlParams keys
+	paramRanges    map[string][2]float32 // min/max from SPA_PARAM_PropInfo
+	pendingEQ      map[string]float32 // last EQ gains set by client while pending
+	pendingEQUntil time.Time          // deadline until pendingEQ wins
 }
 
 type device struct {
@@ -735,7 +740,11 @@ func (s *session) nodeEvent(p *proxy, op uint8, f *parser) error {
 			}
 		}
 		if change&nodeChangeParams != 0 {
-			s.enumerate(p, changedParams(n.params, params, paramProps))
+			if n.meter {
+				s.enumerate(p, changedParams(n.params, params, paramProps))
+			} else {
+				s.enumerate(p, changedParams(n.params, params, paramProps, paramPropInfo))
+			}
 			n.params = params
 		}
 	case eventParam:
@@ -813,9 +822,15 @@ func (s *session) param(f *parser) {
 // commit applies the replies to one EnumParams.
 func (s *session) commit(r *enumReq) {
 	delete(s.enums, r.seq)
-	if n := s.nodes[r.global]; n != nil && n.proxy == r.proxy && r.param == paramProps {
-		s.commitProps(n, r.values)
-		return
+	if n := s.nodes[r.global]; n != nil && n.proxy == r.proxy {
+		switch r.param {
+		case paramProps:
+			s.commitProps(n, r.values)
+			return
+		case paramPropInfo:
+			s.commitPropInfo(n, r.values)
+			return
+		}
 	}
 	d := s.devices[r.global]
 	if d == nil || d.proxy != r.proxy {
@@ -861,30 +876,94 @@ func (s *session) commit(r *enumReq) {
 }
 
 func (s *session) commitProps(n *node, values []pod) {
+	gotVol := false
+	gotParams := false
 	for _, v := range values {
 		o, err := v.object()
 		if err != nil {
 			continue
 		}
-		vols, err := o.props[propChannelVolumes].floats()
+		if !gotVol {
+			if vols, err := o.props[propChannelVolumes].floats(); err == nil {
+				n.volumes = vols
+				n.channels, _ = o.props[propChannelMap].u32s()
+				if mute, err := o.props[propMute].bool(); err == nil {
+					n.mute = mute
+				}
+				n.known = true
+				gotVol = true
+			}
+		}
+		if paramsPod, ok := o.props[propParams]; ok {
+			if vals, order, ok := parseControlParams(paramsPod); ok {
+				n.controlParams = vals
+				n.controlOrder = order
+				gotParams = true
+			}
+		}
+	}
+	if gotVol && n.meter {
+		if n.own && (n.mute || slices.ContainsFunc(n.volumes, func(v float32) bool { return v != 1.0 })) {
+			s.resetMeterVolume(n)
+		}
+		return
+	}
+	if gotVol || gotParams {
+		s.dirty = true
+	}
+}
+
+func (s *session) commitPropInfo(n *node, values []pod) {
+	var ranges map[string][2]float32
+	for _, v := range values {
+		o, err := v.object()
 		if err != nil {
 			continue
 		}
-		n.volumes = vols
-		n.channels, _ = o.props[propChannelMap].u32s()
-		if mute, err := o.props[propMute].bool(); err == nil {
-			n.mute = mute
+		name, err := o.props[propInfoName].string()
+		if err != nil || name == "" {
+			continue
 		}
-		n.known = true
-		if n.meter {
-			if n.own && (n.mute || slices.ContainsFunc(n.volumes, func(v float32) bool { return v != 1.0 })) {
-				s.resetMeterVolume(n)
+		if minV, maxV, ok := o.props[propInfoType].floatRange(); ok && minV < maxV {
+			if ranges == nil {
+				ranges = make(map[string][2]float32)
 			}
-			return
+			ranges[name] = [2]float32{minV, maxV}
 		}
-		s.dirty = true
-		return
 	}
+	if len(ranges) > 0 {
+		n.paramRanges = ranges
+		if len(n.controlParams) > 0 {
+			s.dirty = true
+		}
+	}
+}
+
+// parseControlParams decodes SPA_PROP_params: Struct((String key, Pod value)*).
+func parseControlParams(p pod) (map[string]float32, []string, bool) {
+	f, err := p.fields()
+	if err != nil {
+		return nil, nil, false
+	}
+	var vals map[string]float32
+	var order []string
+	for f.more() {
+		key := f.string()
+		val := f.pod()
+		if f.err != nil {
+			break
+		}
+		if fv, err := val.float(); err == nil {
+			if vals == nil {
+				vals = make(map[string]float32)
+			}
+			if _, seen := vals[key]; !seen {
+				order = append(order, key)
+			}
+			vals[key] = fv
+		}
+	}
+	return vals, order, len(vals) > 0
 }
 
 func parseProfile(v pod) (Profile, error) {
@@ -985,8 +1064,10 @@ func (n *node) current(now time.Time) (vols []float32, mute bool) {
 func (s *session) nextExpiry(now time.Time) time.Time {
 	var t time.Time
 	for _, n := range s.nodes {
-		if n.pendingUntil.After(now) && (t.IsZero() || n.pendingUntil.Before(t)) {
-			t = n.pendingUntil
+		for _, u := range [2]time.Time{n.pendingUntil, n.pendingEQUntil} {
+			if u.After(now) && (t.IsZero() || u.Before(t)) {
+				t = u
+			}
 		}
 	}
 	return t
@@ -1243,6 +1324,97 @@ func (s *session) setTarget(id uint32, target string) {
 	s.dirty = true
 }
 
+func (s *session) setEQGains(id uint32, gains map[string]float64) {
+	n := s.nodes[id]
+	if n == nil || len(n.controlParams) == 0 || len(gains) == 0 {
+		return
+	}
+	keys := slices.Sorted(maps.Keys(gains))
+	now := time.Now()
+	if n.pendingEQ == nil || !now.Before(n.pendingEQUntil) {
+		n.pendingEQ = make(map[string]float32, len(gains))
+	}
+	type kv struct {
+		k string
+		v float32
+	}
+	var pairs []kv
+	for _, k := range keys {
+		if _, ok := n.controlParams[k]; !ok {
+			continue
+		}
+		v := float32(gains[k])
+		if r, ok := n.paramRanges[k]; ok && r[0] < r[1] {
+			v = max(r[0], min(v, r[1]))
+		}
+		n.pendingEQ[k] = v
+		pairs = append(pairs, kv{k, v})
+	}
+	if len(pairs) == 0 {
+		return
+	}
+	s.send(n.proxy, methodSetParam, func(b *builder) {
+		b.structure(func() {
+			b.id(paramProps)
+			b.int(0)
+			b.object(objectProps, paramProps, func() {
+				b.prop(propParams)
+				b.structure(func() {
+					for _, kv := range pairs {
+						b.string(kv.k)
+						b.float(kv.v)
+					}
+				})
+			})
+		})
+	})
+	n.pendingEQUntil = now.Add(pendingWindow)
+	s.dirty = true
+}
+
+func (n *node) eqBands(now time.Time) []EQBand {
+	if len(n.controlParams) == 0 {
+		return nil
+	}
+	var bands []EQBand
+	pending := now.Before(n.pendingEQUntil)
+	for _, key := range n.controlOrder {
+		prefix, ctrl, ok := strings.Cut(key, ":")
+		if !ok || ctrl != "Gain" {
+			continue
+		}
+		gain := n.controlParams[key]
+		if pending {
+			if pv, ok := n.pendingEQ[key]; ok {
+				gain = pv
+			}
+		}
+		minDB, maxDB := -24.0, 24.0
+		if r, ok := n.paramRanges[key]; ok && r[0] < r[1] {
+			minDB, maxDB = float64(r[0]), float64(r[1])
+		}
+		bands = append(bands, EQBand{
+			Name:    prefix,
+			GainKey: key,
+			Freq:    float64(n.controlParams[prefix+":Freq"]),
+			Q:       float64(n.controlParams[prefix+":Q"]),
+			Gain:    float64(gain),
+			Min:     minDB,
+			Max:     maxDB,
+		})
+	}
+	if len(bands) == 0 {
+		return nil
+	}
+	slices.SortStableFunc(bands, func(a, b EQBand) int {
+		if a.Freq > 0 && b.Freq > 0 {
+			return cmp.Compare(a.Freq, b.Freq)
+		}
+		return 0
+	})
+	return bands
+}
+
 // alsaClient reports whether a client's registry properties are those of
 // PipeWire's ALSA plugin. The registry leaves out client.api, but the plugin
 // names the application "PipeWire ALSA [binary]".
@@ -1435,6 +1607,7 @@ func (s *session) nodeView(n *node, now time.Time) Node {
 			v.Channels = append(v.Channels, Channel{Name: name, Volume: math.Cbrt(float64(vol))})
 		}
 	}
+	v.EQBands = n.eqBands(now)
 	v.Target = s.targets[n.id]
 	switch n.class {
 	case Sink:

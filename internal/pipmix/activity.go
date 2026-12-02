@@ -149,7 +149,7 @@ func (m *mixer) defaultShow(n *pw.Node) showWhen {
 	switch {
 	case n.Class == pw.Recording:
 		return m.opts.recording
-	case n.Class == pw.Sink && !n.Default:
+	case n.Class == pw.Sink && !m.isEffectiveDefaultSink(n):
 		return m.opts.outputs
 	case n.Class == pw.Source:
 		return m.opts.inputs

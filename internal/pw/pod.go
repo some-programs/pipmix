@@ -77,6 +77,12 @@ func (b *builder) long(v int64) {
 	b.buf = native.AppendUint64(b.buf, uint64(v))
 }
 
+func (b *builder) float(v float32) {
+	b.header(4, typeFloat)
+	b.u32(math.Float32bits(v))
+	b.pad()
+}
+
 func (b *builder) string(s string) {
 	s = strings.ReplaceAll(s, "\x00", "")
 	b.header(len(s)+1, typeString)
@@ -237,6 +243,40 @@ func (p pod) float() (float32, error) {
 		return float32(math.Float64frombits(native.Uint64(p.body))), nil
 	}
 	return 0, p.typeError("Float")
+}
+
+// floatRange returns the (min, max) values of a Choice(Range) of Float or Double.
+func (p pod) floatRange() (minVal, maxVal float32, ok bool) {
+	if p.typ != typeChoice || len(p.body) < 16 {
+		return 0, 0, false
+	}
+	const choiceRange = 2
+	if native.Uint32(p.body) != choiceRange {
+		return 0, 0, false
+	}
+	size := int(native.Uint32(p.body[8:]))
+	typ := native.Uint32(p.body[12:])
+	data := p.body[16:]
+	if size == 0 || len(data) < 3*size {
+		return 0, 0, false
+	}
+	// Choice(Range) layout is [default, min, max]; skip default at index 0.
+	switch typ {
+	case typeFloat:
+		if size < 4 {
+			return 0, 0, false
+		}
+		return math.Float32frombits(native.Uint32(data[size:])),
+			math.Float32frombits(native.Uint32(data[2*size:])), true
+	case typeDouble:
+		if size < 8 {
+			return 0, 0, false
+		}
+		return float32(math.Float64frombits(native.Uint64(data[size:]))),
+			float32(math.Float64frombits(native.Uint64(data[2*size:]))), true
+	default:
+		return 0, 0, false
+	}
 }
 
 // string returns a String's value. None, the protocol's null string, is "".

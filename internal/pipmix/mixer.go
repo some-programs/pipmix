@@ -23,10 +23,11 @@ const (
 	tabOutputs
 	tabInputs
 	tabCards
+	tabEQ
 	tabCount
 )
 
-var tabNames = [tabCount]string{"Default", "Playback", "Recording", "Output Devices", "Input Devices", "Cards"}
+var tabNames = [tabCount]string{"Default", "Playback", "Recording", "Output Devices", "Input Devices", "Cards", "EQ"}
 
 var tabClasses = [tabCards][]pw.Class{{pw.Sink, pw.Playback, pw.Recording, pw.Source}, {pw.Playback}, {pw.Recording}, {pw.Sink}, {pw.Source}}
 
@@ -76,6 +77,8 @@ type menuKind int
 const (
 	menuRoute menuKind = iota
 	menuProfile
+	menuEQOutput
+	menuEQPreset
 )
 
 type menu struct {
@@ -89,6 +92,7 @@ type menu struct {
 type menuItem struct {
 	label  string
 	index  int32
+	target string
 	active bool
 	dim    bool
 }
@@ -146,6 +150,14 @@ type mixer struct {
 	help     bool
 	helpOff  int
 	drag     *drag
+	eqNode        uint32
+	eqBand        int
+	eqDrag        *eqDrag
+	eqPreset      string
+	eqPresetDirty bool
+	eqPrompt      *eqPrompt
+	eqSaveSeq     int
+	eqPendingSave *eqConfigData
 
 	notice    string
 	noticeErr bool
@@ -180,8 +192,14 @@ type noticeMsg struct {
 
 type noticeExpiredMsg int
 
+type eqSaveMsg int
+
 func notify(text string) command {
 	return func() message { return noticeMsg{text: text} }
+}
+
+func notifyErr(prefix string, err error) command {
+	return func() message { return noticeMsg{text: prefix + ": " + err.Error(), err: true} }
 }
 
 func (m *mixer) waitSnapshot() command {
@@ -313,6 +331,17 @@ func (m *mixer) update(msg message) command {
 			m.scroll()
 			m.scrollHelp(0)
 		}
+	case eqSaveMsg:
+		if int(msg) == m.eqSaveSeq && m.eqPendingSave != nil {
+			cfg := *m.eqPendingSave
+			m.eqPendingSave = nil
+			return func() message {
+				if err := saveEQConfig(cfg); err != nil {
+					return noticeMsg{text: "Save EQ: " + err.Error(), err: true}
+				}
+				return nil
+			}
+		}
 	}
 	return nil
 }
@@ -322,6 +351,9 @@ func (m *mixer) update(msg message) command {
 // then input devices, then recording streams.
 func (m *mixer) items(t tab) []item {
 	var items, fixed, outputs, inputs, recording, hidden []item
+	if t == tabEQ {
+		return nil
+	}
 	if t == tabCards {
 		for i := range m.snap.Cards {
 			c := &m.snap.Cards[i]
@@ -329,6 +361,7 @@ func (m *mixer) items(t tab) []item {
 		}
 		return items
 	}
+	eq, eqTarget := m.eqProxyTarget()
 	for i := range m.snap.Nodes {
 		n := &m.snap.Nodes[i]
 		if !m.listed(t, n) {
@@ -338,25 +371,33 @@ func (m *mixer) items(t tab) []item {
 			}
 			continue
 		}
+		display := n
+		if eq != nil && eqTarget != nil && n.ID == eqTarget.ID {
+			cp := *n
+			cp.Channels = eq.Channels
+			cp.Mute = eq.Mute
+			cp.Default = true
+			display = &cp
+		}
 		var player *mpris.Player
 		if p, ok := m.mediaPlayers[n.ID]; ok {
 			player = &p
 		}
-		it := item{id: n.ID, node: n, media: m.mediaTitles[n.ID], player: player}
+		it := item{id: n.ID, node: display, media: m.mediaTitles[n.ID], player: player}
 		switch {
-		case t == tabDefault && n.Class == pw.Sink && !n.Default:
+		case t == tabDefault && display.Class == pw.Sink && !display.Default:
 			outputs = append(outputs, it)
-		case t == tabDefault && n.Class == pw.Source:
-			if n.Default {
+		case t == tabDefault && display.Class == pw.Source:
+			if display.Default {
 				inputs = slices.Insert(inputs, 0, it)
 			} else {
 				inputs = append(inputs, it)
 			}
-		case t == tabDefault && n.Class == pw.Recording:
+		case t == tabDefault && display.Class == pw.Recording:
 			recording = append(recording, it)
-		case n.JACK:
+		case display.JACK:
 			fixed = append(fixed, it)
-		case n.Default:
+		case display.Default:
 			items = slices.Insert(items, 0, it)
 		default:
 			items = append(items, it)
@@ -385,7 +426,7 @@ func (m *mixer) items(t tab) []item {
 
 // listed reports whether tab t lists node n.
 func (m *mixer) listed(t tab, n *pw.Node) bool {
-	if !slices.Contains(tabClasses[t], n.Class) || n.JACK && !m.opts.jack {
+	if !slices.Contains(tabClasses[t], n.Class) || n.JACK && !m.opts.jack || m.isEQInternal(n) {
 		return false
 	}
 	if t != tabDefault {
@@ -787,7 +828,7 @@ func (m *mixer) changeVolume(delta float64) command {
 	if cmd != nil {
 		return cmd
 	}
-	m.client.ChangeVolume(it.id, channel, delta, m.opts.limit)
+	m.client.ChangeVolume(m.volumeNodeID(it), channel, delta, m.opts.limit)
 	return nil
 }
 
@@ -796,7 +837,7 @@ func (m *mixer) setVolume100() command {
 	if cmd != nil {
 		return cmd
 	}
-	m.client.SetVolume(it.id, channel, 1.0, m.opts.limit)
+	m.client.SetVolume(m.volumeNodeID(it), channel, 1.0, m.opts.limit)
 	return nil
 }
 
@@ -805,7 +846,7 @@ func (m *mixer) toggleMute() command {
 	if cmd != nil {
 		return cmd
 	}
-	m.client.ToggleMute(it.id)
+	m.client.ToggleMute(m.volumeNodeID(it))
 	return nil
 }
 
@@ -824,6 +865,14 @@ func (m *mixer) setDefault() command {
 	it, i := m.focused()
 	if i < 0 || it.node == nil || (it.node.Class != pw.Sink && it.node.Class != pw.Source) {
 		return notify("Only output and input devices can be the default")
+	}
+	if it.node.Class == pw.Sink {
+		if eq := m.activeEQ(); eq != nil {
+			if stream := m.eqOutputStream(eq); stream != nil {
+				m.switchEQTarget(eq, stream.ID, sinkTargetKey(it.node), it.node)
+				return nil
+			}
+		}
 	}
 	m.client.SetDefault(it.id)
 	return nil
@@ -867,15 +916,25 @@ func (m *mixer) openProfileMenu() command {
 	return nil
 }
 
-func (m *mixer) choose() {
+func (m *mixer) choose() command {
 	mn := m.menu
 	it := mn.items[mn.cursor]
-	if mn.kind == menuRoute {
-		m.client.SetRoute(mn.target, it.index)
-	} else {
-		m.client.SetProfile(mn.target, it.index)
-	}
 	m.menu = nil
+	switch mn.kind {
+	case menuRoute:
+		m.client.SetRoute(mn.target, it.index)
+	case menuProfile:
+		m.client.SetProfile(mn.target, it.index)
+	case menuEQOutput:
+		if eq := m.currentEQ(); eq != nil {
+			m.switchEQTarget(eq, mn.target, it.target, m.findSinkByTarget(it.target))
+		} else {
+			m.client.SetTarget(mn.target, it.target)
+		}
+	case menuEQPreset:
+		return m.applyEQPreset(it.target)
+	}
+	return nil
 }
 
 func (m *mixer) setTab(t tab) {

@@ -26,6 +26,7 @@ type options struct {
 	tab                   tab
 	mouse                 bool
 	jack                  bool
+	eq                    bool
 	recording             showWhen
 	outputs, inputs       showWhen
 }
@@ -44,6 +45,7 @@ func defaultOptions() options {
 		limit:     1.5,
 		mouse:     true,
 		jack:      true,
+		eq:        true,
 		recording: showActive,
 	}
 }
@@ -72,7 +74,7 @@ const (
 
 var meterModeFlags = []string{"both", "average", "peak"}
 
-var tabFlags = [tabCount]string{"default", "playback", "recording", "outputs", "inputs", "cards"}
+var tabFlags = [tabCount]string{"default", "playback", "recording", "outputs", "inputs", "cards", "eq"}
 
 var smoothingNames = func() []string {
 	names := make([]string, len(smoothings))
@@ -95,6 +97,7 @@ func addFlags(fs *flag.FlagSet) *flagValues {
 		dedupEnable: o.dedup,
 		mouseEnable: o.mouse,
 		jackEnable:  o.jack,
+		eqEnabled:   o.eq,
 	}
 	fs.String("config", defaultConfigPath(), "read config from `file`")
 	fs.BoolVar(&v.meterEnable, "meter.enable", v.meterEnable, "draw level meters; if false, pipewire-pulse is only used for hide rules with when = \"silent\"")
@@ -109,9 +112,10 @@ func addFlags(fs *flag.FlagSet) *flagValues {
 	fs.Float64Var(&v.fineStep, "volume.fine-step", v.fineStep, "volume step of H and L, in `percent`")
 	fs.Float64Var(&v.limit, "volume.max", v.limit, "most a volume can be raised to, in `percent`, 100 to 400")
 	fs.IntVar(&v.fps, "ui.fps", v.fps, "most redraws a second, 1 to 240; the meters move at this rate")
-	fs.Var(tabFlag{&v.tab}, "ui.tab", "`tab` to start on: "+strings.Join(tabFlags[:], ", ")+", or 1 to 6")
+	fs.Var(tabFlag{&v.tab}, "ui.tab", "`tab` to start on: "+strings.Join(tabFlags[:], ", ")+", or 1 to 7")
 	fs.BoolVar(&v.mouseEnable, "mouse.enable", v.mouseEnable, "use the mouse; disable to let terminal selection work")
 	fs.BoolVar(&v.jackEnable, "jack.enable", v.jackEnable, "list JACK clients")
+	fs.BoolVar(&v.eqEnabled, "eq.enabled", v.eqEnabled, "enable the PipeWire equalizer tab and routing")
 	fs.Var(&choice[showWhen]{&v.recording, showFlags}, "default.recording", "recording streams the Default tab shows, at the bottom: off, active (while recording, and a few seconds after), or all; JACK clients only show on the Recording tab")
 	fs.Var(&choice[showWhen]{&v.outputs, outputFlags}, "default.outputs", "output devices the Default tab shows: default, active (also others while in use, and a few seconds after), or all")
 	fs.Var(&choice[showWhen]{&v.inputs, showFlags}, "default.inputs", "input devices the Default tab shows, above recording streams: off, active (those in use, and a few seconds after), or all")
@@ -127,6 +131,7 @@ type flagValues struct {
 	dedupEnable           bool
 	mouseEnable           bool
 	jackEnable            bool
+	eqEnabled             bool
 }
 
 func (v *flagValues) check() (options, error) {
@@ -134,6 +139,8 @@ func (v *flagValues) check() (options, error) {
 	switch {
 	case !v.meterEnable && v.meterAlways:
 		return o, errors.New("-meter.enable=false and -meter.always: choose one")
+	case !v.eqEnabled && o.tab == tabEQ:
+		return o, errors.New("-eq.enabled=false and -ui.tab eq: choose one")
 	case o.meterRate < 1 || o.meterRate > 200:
 		return o, fmt.Errorf("-meter.rate %d: want 1 to 200", o.meterRate)
 	case o.fps < 1 || o.fps > 240:
@@ -155,7 +162,7 @@ func (v *flagValues) check() (options, error) {
 		o.meters = metersAlways
 	}
 	o.titles, o.dedup = v.mprisEnable, v.dedupEnable
-	o.mouse, o.jack = v.mouseEnable, v.jackEnable
+	o.mouse, o.jack, o.eq = v.mouseEnable, v.jackEnable, v.eqEnabled
 	return o, nil
 }
 

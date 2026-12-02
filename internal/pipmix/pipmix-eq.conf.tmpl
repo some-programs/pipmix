@@ -1,0 +1,45 @@
+# {{len .Bands}} band graphic equalizer installed by pipmix
+# Remove with: pipmix -eq.uninstall
+context.modules = [
+    { name = libpipewire-module-filter-chain
+        args = {
+            node.description = "Equalizer Sink"
+            media.name       = "Equalizer Sink"
+            filter.graph = {
+                nodes = [
+                    { type = builtin name = eq_preamp label = mixer control = { "Gain 1" = {{printf "%.4f" .Preamp}} } }
+{{- range .Bands}}
+                    { type = builtin name = {{.Name}} label = {{.Label}} control = { "Freq" = {{printf "%.1f" .Freq}} "Q" = {{printf "%.3g" .Q}} "Gain" = {{printf "%.1f" .Gain}} } }
+{{- end}}
+                ]
+                links = [
+{{- if gt (len .Bands) 0}}
+                    { output = "eq_preamp:Out" input = "{{(index .Bands 0).Name}}:In" }
+{{- end}}
+{{- range $i, $b := .Bands}}
+{{- if gt $i 0}}
+                    { output = "{{(index $.Bands (sub $i 1)).Name}}:Out" input = "{{$b.Name}}:In" }
+{{- end}}
+{{- end}}
+                ]
+                inputs  = [ "eq_preamp:In 1" ]
+{{- if gt (len .Bands) 0}}
+                outputs = [ "{{(index .Bands (sub (len .Bands) 1)).Name}}:Out" ]
+{{- end}}
+            }
+            audio.channels = 2
+            audio.position = [ FL FR ]
+            capture.props = {
+                node.name   = "effect_input.pipmix_eq"
+                media.class = Audio/Sink
+            }
+            playback.props = {
+                node.name    = "effect_output.pipmix_eq"
+                node.passive = true
+{{- if .Target}}
+                target.object = {{printf "%q" .Target}}
+{{- end}}
+            }
+        }
+    }
+]

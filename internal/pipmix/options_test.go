@@ -30,7 +30,7 @@ func TestFlags(t *testing.T) {
 	}
 	o, err = parseOptions("-meter.always", "-meter.rate", "20", "-meter.mode", "peak", "-meter.speed", "slowest",
 		"-meter.peak-hold", "0", "-ui.fps", "30", "-mpris.enable=false", "-dedup.enable=false", "-volume.step", "2.5", "-volume.fine-step", "0.5",
-		"-volume.max", "100", "-ui.tab", "outputs", "-mouse.enable=false", "-jack.enable=false",
+		"-volume.max", "100", "-ui.tab", "outputs", "-mouse.enable=false", "-jack.enable=false", "-eq.enabled=false",
 		"-default.recording", "all", "-default.outputs", "active", "-default.inputs", "all")
 	want := options{
 		meters: metersAlways, meterRate: 20, meterMode: modePeak, smoothing: 4, fps: 30,
@@ -41,6 +41,12 @@ func TestFlags(t *testing.T) {
 	}
 	if o, err := parseOptions("-ui.tab", "6"); err != nil || o.tab != tabCards {
 		t.Errorf("-ui.tab 6: tab %d, %v; want Cards", o.tab, err)
+	}
+	if o, err := parseOptions("-ui.tab", "7"); err != nil || o.tab != tabEQ {
+		t.Errorf("-ui.tab 7: tab %d, %v; want EQ", o.tab, err)
+	}
+	if o, err := parseOptions("-ui.tab", "eq"); err != nil || o.tab != tabEQ {
+		t.Errorf("-ui.tab eq: tab %d, %v; want EQ", o.tab, err)
 	}
 	if o, err := parseOptions("-meter.enable=false"); err != nil || o.meters != metersOff {
 		t.Errorf("-meter.enable=false: %+v, %v", o, err)
@@ -54,7 +60,8 @@ func TestFlags(t *testing.T) {
 		{"-volume.max", "50"},
 		{"-volume.step", "0"},
 		{"-volume.fine-step", "-1"},
-		{"-ui.tab", "7"},
+		{"-ui.tab", "8"},
+		{"-eq.enabled=false", "-ui.tab", "eq"},
 	} {
 		if _, err := parseOptions(args...); err == nil {
 			t.Errorf("%v: no error", args)
