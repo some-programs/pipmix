@@ -532,8 +532,7 @@ func TestMeterContinuousAndManyChannels(t *testing.T) {
 func TestMeterShared(t *testing.T) {
 	s := newFakeServer(t)
 	m := NewMeter(nil, 0)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go m.Run(ctx)
 
 	mic := Target{Kind: Source, Name: "mic", Channels: []string{"FL", "FR"}}
@@ -574,8 +573,7 @@ func TestMeterShared(t *testing.T) {
 func TestMeterRateChange(t *testing.T) {
 	s := newFakeServer(t)
 	m := NewMeter(nil, 0)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go m.Run(ctx)
 
 	mic := Target{Kind: Source, Name: "mic", Channels: []string{"FL", "FR"}}

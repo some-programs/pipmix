@@ -228,7 +228,9 @@ func TestALSAClientName(t *testing.T) {
 func TestStreamLinks(t *testing.T) {
 	s := newSession(nil, nil, 1)
 	for _, n := range []*node{
-		{id: 1, class: Source}, {id: 2, class: Sink}, {id: 3, class: Recording},
+		{id: 1, class: Source},
+		{id: 2, class: Sink},
+		{id: 3, class: Recording},
 		{id: 4, class: Recording, meter: true},
 		{id: 5, class: Playback},
 	} {
@@ -259,9 +261,11 @@ func TestStreamLinks(t *testing.T) {
 func TestLinkDirty(t *testing.T) {
 	s := newSession(nil, nil, 1)
 	for _, n := range []*node{
-		{id: 1, class: Sink}, {id: 2, class: Source},
-		{id: 3, class: Recording}, {id: 5, class: Playback},
-		{id: 4, class: Recording, meter: true},                                         // pipmix's meter
+		{id: 1, class: Sink},
+		{id: 2, class: Source},
+		{id: 3, class: Recording},
+		{id: 5, class: Playback},
+		{id: 4, class: Recording, meter: true}, // pipmix's meter
 		{id: 6, class: Recording, props: map[string]string{propStreamMonitor: "true"}}, // another mixer's
 	} {
 		s.nodes[n.id] = n
