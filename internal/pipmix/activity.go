@@ -13,6 +13,10 @@ import (
 // after it stops being active, when it is only shown because it was active.
 const activeLinger = 5 * time.Second
 
+// meterGrace is how long a silent rule hides a node while waiting for its
+// first meter levels, before showing it as unmeasured.
+const meterGrace = time.Second
+
 // A ruleNode identifies one hide rule applied to one node: the index of
 // the rule in mixer.hide and the ID of the node.
 type ruleNode struct {
@@ -36,6 +40,7 @@ type nodeState struct {
 	silent  bool         // a silent rule matches the node and the node can be metered
 	target  pulse.Target // what to meter for the node, if silent is set
 	metered bool         // the latest meter snapshot has levels for the node
+	waitAt  time.Time    // when waiting for initial channels or meter levels began; zero once metered
 }
 
 // activity holds the state used to decide which nodes the Default tab
@@ -76,7 +81,7 @@ func (m *mixer) trackNodes(now time.Time) {
 		if !listable(n) {
 			continue
 		}
-		prev := a.nodes[n.ID]
+		prev, existed := a.nodes[n.ID]
 		st := nodeState{
 			known:  len(n.Channels) > 0,
 			active: n.Active,
@@ -105,6 +110,13 @@ func (m *mixer) trackNodes(now time.Time) {
 		}
 		if a.heardSnap != nil {
 			_, st.metered = a.heardSnap.Peaks[n.ID]
+		}
+		switch {
+		case st.metered:
+		case !existed, !prev.active && st.active:
+			st.waitAt = now
+		default:
+			st.waitAt = prev.waitAt
 		}
 		for ri := range m.hide {
 			r := &m.hide[ri]
@@ -208,10 +220,13 @@ func (m *mixer) updateShown(now time.Time) (changed bool) {
 				// node hides at once.
 				hide = st.muted && !until(st.mutedAt.Add(r.after))
 			case hideSilent:
+				waiting := func() bool {
+					return !st.waitAt.IsZero() && until(st.waitAt.Add(meterGrace))
+				}
 				switch {
-				case !st.silent: // the node can't be metered, so stays visible
 				case st.quiet: // muted or at 0%: its meter says nothing about what it plays
-				case st.active && !st.metered: // the meter has no levels for it yet
+				case !st.silent && (st.known || !waiting()): // the node can't be metered, so stays visible
+				case st.active && !st.metered && (m.meter == nil || !waiting()): // the meter has no levels for it yet
 				default:
 					// A node with no entry in heard gets the zero time, so
 					// the delay has always run out and it hides at once.
@@ -296,6 +311,9 @@ func (m *mixer) hear(snap *pulse.Snapshot, now time.Time) {
 		peaks, ok := snap.Peaks[id]
 		if ok != st.metered {
 			st.metered = ok
+			if ok {
+				st.waitAt = time.Time{}
+			}
 			a.nodes[id] = st
 			woke = true
 		}

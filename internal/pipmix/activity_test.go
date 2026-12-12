@@ -181,7 +181,10 @@ func TestHideSilent(t *testing.T) {
 		now := time.Now()
 		m := activityMixer(defaultOptions(), rule(nameIs("FluidSynth"), hideSilent, 30*time.Second))
 		m.refreshShown(now)
-		wantShown(t, m, 10, "playing FluidSynth hidden before the meter has levels for it")
+		wantHidden(t, m, 10, "FluidSynth shown while waiting for its first meter levels")
+		if want := now.Add(meterGrace); !m.act.wakeAt.Equal(want) {
+			t.Errorf("wake at %v, want %v", m.act.wakeAt, want)
+		}
 		if targets, _ := m.silentTargets(nil); targets[10].Serial != 100 {
 			t.Errorf("FluidSynth not metered: %v", targets)
 		}
@@ -189,6 +192,9 @@ func TestHideSilent(t *testing.T) {
 		quiet := &pulse.Snapshot{Peaks: map[uint32][]float64{10: {0.00005, 0}}}
 		m.hear(quiet, now)
 		wantHidden(t, m, 10, "FluidSynth shown at -86 dBFS")
+		if !m.act.wakeAt.IsZero() {
+			t.Errorf("wake at %v after silent levels arrived", m.act.wakeAt)
+		}
 		// Hidden, its levels move no meter, so the render loop can rest.
 		m.watchMeters()
 		levels := map[uint32][]float64{10: {0.00005, 0}}
@@ -293,6 +299,11 @@ func TestHideSilent(t *testing.T) {
 		now := time.Now()
 		m := activityMixer(defaultOptions(), rule(nameIs("FluidSynth"), hideSilent, 10*time.Second))
 		m.refreshShown(now)
+		wantHidden(t, m, 10, "FluidSynth shown before meterGrace elapsed")
+		if want := now.Add(meterGrace); !m.act.wakeAt.Equal(want) {
+			t.Errorf("wake at %v, want %v", m.act.wakeAt, want)
+		}
+		m.refreshShown(now.Add(meterGrace))
 		wantShown(t, m, 10, "playing FluidSynth hidden with the meter down")
 		if !m.act.wakeAt.IsZero() {
 			t.Errorf("wake at %v with nothing to wait for", m.act.wakeAt)
@@ -303,6 +314,28 @@ func TestHideSilent(t *testing.T) {
 		wantHidden(t, m, 10, "silent FluidSynth shown once metered")
 		m.hear(&pulse.Snapshot{}, up.Add(time.Minute))
 		wantShown(t, m, 10, "FluidSynth hidden after the meter lost it")
+	})
+	t.Run("startup before channels known", func(t *testing.T) {
+		now := time.Now()
+		m := activityMixer(defaultOptions(), rule(nameIs("FluidSynth"), hideSilent, 5*time.Second))
+		m.snap.Nodes[0].Channels = nil
+		m.snap.Nodes[0].State = pw.StateCreating
+		m.snap.Nodes[0].Active = false
+		m.refreshShown(now)
+		wantHidden(t, m, 10, "FluidSynth shown before its channels arrived")
+		setNode(m, 10, func(n *pw.Node) {
+			n.Channels = stereo(1)
+			n.State = pw.StateRunning
+			n.Active = true
+		}, now.Add(10*time.Millisecond))
+		wantHidden(t, m, 10, "FluidSynth shown after channels arrived, before meter levels")
+		m.hear(&pulse.Snapshot{Peaks: map[uint32][]float64{10: {0, 0}}}, now.Add(40*time.Millisecond))
+		wantHidden(t, m, 10, "silent FluidSynth shown after meter levels arrived")
+	})
+	t.Run("init hides initial snapshot", func(t *testing.T) {
+		m := activityMixer(defaultOptions(), rule(nameIs("FluidSynth"), hideSilent, 5*time.Second))
+		m.init()
+		wantHidden(t, m, 10, "FluidSynth shown right after init")
 	})
 	t.Run("idle", func(t *testing.T) {
 		now := time.Now()

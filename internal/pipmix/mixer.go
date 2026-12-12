@@ -203,7 +203,12 @@ func (m *mixer) waitMedia() command {
 	}
 }
 
-func (m *mixer) init() []command { return []command{m.waitSnapshot(), m.waitMedia(), m.nextMeter()} }
+func (m *mixer) init() []command {
+	m.findMedia()
+	m.updateShown(time.Now())
+	m.watchMetersItems(m.refocus())
+	return []command{m.waitSnapshot(), m.waitMedia(), m.nextMeter()}
+}
 
 // findMedia matches playback streams to MPRIS players by process ID.
 func (m *mixer) findMedia() {
