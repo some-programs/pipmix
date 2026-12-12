@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Added `-eq.install` and `-eq.uninstall` flags to install or remove the PipeWire filter-chain equalizer.
+- Added an EQ tab (`7` / `eq`):
+  - Band gain sliders.
+  - True bypass toggle.
+  - Output routing.
+  - Presets and automatic persistence.
+  - `-eq.install` and `-eq.uninstall` flags to install or remove the PipeWire filter-chain equalizer.
+
 ## v0.9.0 - 2026-12-02
 
 - Changed the fader knob to a neutral indicator with live metering continuing past the knob.

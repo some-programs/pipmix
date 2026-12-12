@@ -63,6 +63,9 @@ func dump(ctx context.Context, w io.Writer, logs *logBuffer, flags *flag.FlagSet
 	if s.Connected {
 		path, _ := pw.SocketPath()
 		fmt.Fprintf(w, "connected to %s\n", path)
+		if s.SampleRate > 0 {
+			fmt.Fprintf(w, "sample rate %d Hz\n", s.SampleRate)
+		}
 	} else {
 		fmt.Fprintf(w, "not connected: %v\n", orTimeout(s.Err))
 		failed = append(failed, "pipewire")
@@ -182,6 +185,12 @@ func dumpNodes(w io.Writer, s *pw.Snapshot, shown map[uint32]bool, opts options,
 				mark = "*"
 			}
 			fmt.Fprintf(w, "  %s route %d %s (%s) available=%v\n", mark, r.Index, r.Description, r.Name, r.Available)
+		}
+		if len(n.EQBands) > 0 {
+			fmt.Fprintf(w, "  eq: %d bands, preamp=%v\n", len(n.EQBands), n.HasEQPreamp)
+			for _, b := range n.EQBands {
+				fmt.Fprintf(w, "    %-10s %6.0f Hz  Q=%.3g  %+.1f dB\n", b.Name, b.Freq, b.Q, b.Gain)
+			}
 		}
 	}
 	for _, c := range s.Cards {

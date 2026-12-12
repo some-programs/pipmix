@@ -25,6 +25,9 @@ const (
 	keyTargetObject          = "target.object"
 	metadataTypeJSON         = "Spa:String:JSON"
 	defaultMetadataName      = "default"
+	settingsMetadataName     = "settings"
+	keyClockRate             = "clock.rate"
+	keyClockForceRate        = "clock.force-rate"
 	mediaClassAudioDevice    = "Audio/Device"
 	propDeviceID             = "device.id"
 	propCardProfileDevice    = "card.profile.device"
@@ -69,26 +72,31 @@ type proxy struct {
 }
 
 type node struct {
-	id             uint32            // PipeWire registry global ID
-	proxy          uint32            // client-side proxy ID
-	class          Class             // stream/device media class
-	props          map[string]string // node properties from registry
-	viewProps      map[string]string // cached Props for snapshot (props merged with client fallback)
-	viewPropsGen   uint64            // session.clientsGen when viewProps was built
-	params         map[uint32]uint32 // param ID → flags from last Node::info event
-	jack           bool              // true if JACK client without media class
-	meter          bool              // true if peak meter stream node
-	own            bool              // true if meter node owned by this instance
-	inPorts        int32             // count of input ports
-	outPorts       int32             // count of output ports
-	known          bool              // true once volumes, channels, and mute are populated
-	volumes        []float32         // current channel volumes (linear)
-	channels       []uint32          // channel map positions (e.g. FL, FR)
-	mute           bool              // true if node is muted
-	state          State             // processing state from last Node::info event
-	pendingVolumes []float32         // last volume set by client while pending
-	pendingMute    *bool             // last mute state set by client while pending
-	pendingUntil   time.Time         // deadline until client pending values win
+	id             uint32                // PipeWire registry global ID
+	proxy          uint32                // client-side proxy ID
+	class          Class                 // stream/device media class
+	props          map[string]string     // node properties from registry
+	viewProps      map[string]string     // cached Props for snapshot (props merged with client fallback)
+	viewPropsGen   uint64                // session.clientsGen when viewProps was built
+	params         map[uint32]uint32     // param ID → flags from last Node::info event
+	jack           bool                  // true if JACK client without media class
+	meter          bool                  // true if peak meter stream node
+	own            bool                  // true if meter node owned by this instance
+	inPorts        int32                 // count of input ports
+	outPorts       int32                 // count of output ports
+	known          bool                  // true once volumes, channels, and mute are populated
+	volumes        []float32             // current channel volumes (linear)
+	channels       []uint32              // channel map positions (e.g. FL, FR)
+	mute           bool                  // true if node is muted
+	state          State                 // processing state from last Node::info event
+	pendingVolumes []float32             // last volume set by client while pending
+	pendingMute    *bool                 // last mute state set by client while pending
+	pendingUntil   time.Time             // deadline until client pending values win
+	controlParams  map[string]float32    // SPA_PROP_params float controls, e.g. "eq_band_1:Gain"
+	controlOrder   []string              // insertion order of controlParams keys
+	paramRanges    map[string][2]float32 // min/max from SPA_PARAM_PropInfo
+	pendingEQ      map[string]float32    // last EQ gains set by client while pending
+	pendingEQUntil time.Time             // deadline until pendingEQ wins
 }
 
 type device struct {
@@ -152,32 +160,35 @@ type jackMeter struct {
 // A session is one connection to PipeWire and everything known through it.
 // All of its methods run on the client's loop goroutine.
 type session struct {
-	conn        *conn                        // low-level PipeWire connection
-	log         *log.Logger                  // logger for protocol diagnostics
-	ids         idMap                        // allocator for client-side proxy IDs
-	registry    uint32                       // proxy ID of the PipeWire registry
-	proxies     map[uint32]*proxy            // proxy ID → proxy object
-	nodes       map[uint32]*node             // global ID → audio node
-	ports       map[uint32]portInfo          // global ID → audio port info
-	links       map[uint32]link              // global ID → link between nodes
-	jackMeters  map[string]*jackMeter        // meter node name → JACK meter tracker
-	meters      map[uint32]*node             // global ID → meter stream nodes owned by this instance
-	meterPrefix string                       // prefix of meter stream nodes owned by this instance
-	devices     map[uint32]*device           // global ID → audio device/card
-	clients     map[uint32]map[string]string // global ID → client properties
-	clientsGen  uint64                       // incremented whenever clients changes
-	meta        *proxy                       // default metadata proxy, nil if not bound
-	defaults    map[string]string            // default metadata key → node name
-	targets     map[uint32]string            // node global ID → target.object metadata value
-	seq         int32                        // next request sequence number
-	enums       map[int32]*enumReq           // active EnumParams requests by sequence number
-	syncs       map[int32][]*enumReq         // queued EnumParams commits waiting for core sync
-	gen         uint64                       // registry generation received from server
-	sentGen     uint64                       // registry generation acknowledged back to server
-	readySeq    int32                        // sequence number of initial sync marking session ready
-	ready       bool                         // true once initial sync completes
-	dirty       bool                         // true if snapshot needs recomputing
-	err         error                        // first fatal error ending the session
+	conn           *conn                        // low-level PipeWire connection
+	log            *log.Logger                  // logger for protocol diagnostics
+	ids            idMap                        // allocator for client-side proxy IDs
+	registry       uint32                       // proxy ID of the PipeWire registry
+	proxies        map[uint32]*proxy            // proxy ID → proxy object
+	nodes          map[uint32]*node             // global ID → audio node
+	ports          map[uint32]portInfo          // global ID → audio port info
+	links          map[uint32]link              // global ID → link between nodes
+	jackMeters     map[string]*jackMeter        // meter node name → JACK meter tracker
+	meters         map[uint32]*node             // global ID → meter stream nodes owned by this instance
+	meterPrefix    string                       // prefix of meter stream nodes owned by this instance
+	devices        map[uint32]*device           // global ID → audio device/card
+	clients        map[uint32]map[string]string // global ID → client properties
+	clientsGen     uint64                       // incremented whenever clients changes
+	meta           *proxy                       // default metadata proxy, nil if not bound
+	settingsMeta   *proxy                       // settings metadata proxy, nil if not bound
+	clockRate      int                          // settings metadata clock.rate, or 0
+	clockForceRate int                          // settings metadata clock.force-rate, or 0
+	defaults       map[string]string            // default metadata key → node name
+	targets        map[uint32]string            // node global ID → target.object metadata value
+	seq            int32                        // next request sequence number
+	enums          map[int32]*enumReq           // active EnumParams requests by sequence number
+	syncs          map[int32][]*enumReq         // queued EnumParams commits waiting for core sync
+	gen            uint64                       // registry generation received from server
+	sentGen        uint64                       // registry generation acknowledged back to server
+	readySeq       int32                        // sequence number of initial sync marking session ready
+	ready          bool                         // true once initial sync completes
+	dirty          bool                         // true if snapshot needs recomputing
+	err            error                        // first fatal error ending the session
 }
 
 func newSession(c *conn, logger *log.Logger, pid int) *session {
@@ -322,7 +333,7 @@ func (s *session) handle(m message) error {
 	case kindDevice:
 		return s.deviceEvent(p, m.opcode, f)
 	case kindMetadata:
-		return s.metadataEvent(m.opcode, f)
+		return s.metadataEvent(p, m.opcode, f)
 	}
 	return nil
 }
@@ -419,6 +430,9 @@ func (s *session) removeProxy(id uint32) {
 		s.meta = nil
 		clear(s.defaults)
 		clear(s.targets)
+	case p.kind == kindMetadata && s.settingsMeta == p:
+		s.settingsMeta = nil
+		s.clockRate, s.clockForceRate = 0, 0
 	}
 	s.dirty = true
 }
@@ -572,10 +586,20 @@ func (s *session) global(id uint32, typ string, version int32, props map[string]
 		p := s.bind(id, typ, min(version, versionDevice), kindDevice)
 		s.devices[id] = &device{id: id, proxy: p.id, props: props, profile: -1}
 	case ifaceMetadata:
-		if props[propMetadataName] != defaultMetadataName || s.meta != nil {
+		switch props[propMetadataName] {
+		case defaultMetadataName:
+			if s.meta != nil {
+				return
+			}
+			s.meta = s.bind(id, typ, min(version, versionMetadata), kindMetadata)
+		case settingsMetadataName:
+			if s.settingsMeta != nil {
+				return
+			}
+			s.settingsMeta = s.bind(id, typ, min(version, versionMetadata), kindMetadata)
+		default:
 			return
 		}
-		s.meta = s.bind(id, typ, min(version, versionMetadata), kindMetadata)
 	default:
 		return
 	}
@@ -735,7 +759,11 @@ func (s *session) nodeEvent(p *proxy, op uint8, f *parser) error {
 			}
 		}
 		if change&nodeChangeParams != 0 {
-			s.enumerate(p, changedParams(n.params, params, paramProps))
+			if n.meter {
+				s.enumerate(p, changedParams(n.params, params, paramProps))
+			} else {
+				s.enumerate(p, changedParams(n.params, params, paramProps, paramPropInfo))
+			}
 			n.params = params
 		}
 	case eventParam:
@@ -813,9 +841,15 @@ func (s *session) param(f *parser) {
 // commit applies the replies to one EnumParams.
 func (s *session) commit(r *enumReq) {
 	delete(s.enums, r.seq)
-	if n := s.nodes[r.global]; n != nil && n.proxy == r.proxy && r.param == paramProps {
-		s.commitProps(n, r.values)
-		return
+	if n := s.nodes[r.global]; n != nil && n.proxy == r.proxy {
+		switch r.param {
+		case paramProps:
+			s.commitProps(n, r.values)
+			return
+		case paramPropInfo:
+			s.commitPropInfo(n, r.values)
+			return
+		}
 	}
 	d := s.devices[r.global]
 	if d == nil || d.proxy != r.proxy {
@@ -861,30 +895,94 @@ func (s *session) commit(r *enumReq) {
 }
 
 func (s *session) commitProps(n *node, values []pod) {
+	gotVol := false
+	gotParams := false
 	for _, v := range values {
 		o, err := v.object()
 		if err != nil {
 			continue
 		}
-		vols, err := o.props[propChannelVolumes].floats()
+		if !gotVol {
+			if vols, err := o.props[propChannelVolumes].floats(); err == nil {
+				n.volumes = vols
+				n.channels, _ = o.props[propChannelMap].u32s()
+				if mute, err := o.props[propMute].bool(); err == nil {
+					n.mute = mute
+				}
+				n.known = true
+				gotVol = true
+			}
+		}
+		if paramsPod, ok := o.props[propParams]; ok {
+			if vals, order, ok := parseControlParams(paramsPod); ok {
+				n.controlParams = vals
+				n.controlOrder = order
+				gotParams = true
+			}
+		}
+	}
+	if gotVol && n.meter {
+		if n.own && (n.mute || slices.ContainsFunc(n.volumes, func(v float32) bool { return v != 1.0 })) {
+			s.resetMeterVolume(n)
+		}
+		return
+	}
+	if gotVol || gotParams {
+		s.dirty = true
+	}
+}
+
+func (s *session) commitPropInfo(n *node, values []pod) {
+	var ranges map[string][2]float32
+	for _, v := range values {
+		o, err := v.object()
 		if err != nil {
 			continue
 		}
-		n.volumes = vols
-		n.channels, _ = o.props[propChannelMap].u32s()
-		if mute, err := o.props[propMute].bool(); err == nil {
-			n.mute = mute
+		name, err := o.props[propInfoName].string()
+		if err != nil || name == "" {
+			continue
 		}
-		n.known = true
-		if n.meter {
-			if n.own && (n.mute || slices.ContainsFunc(n.volumes, func(v float32) bool { return v != 1.0 })) {
-				s.resetMeterVolume(n)
+		if minV, maxV, ok := o.props[propInfoType].floatRange(); ok && minV < maxV {
+			if ranges == nil {
+				ranges = make(map[string][2]float32)
 			}
-			return
+			ranges[name] = [2]float32{minV, maxV}
 		}
-		s.dirty = true
-		return
 	}
+	if len(ranges) > 0 {
+		n.paramRanges = ranges
+		if len(n.controlParams) > 0 {
+			s.dirty = true
+		}
+	}
+}
+
+// parseControlParams decodes SPA_PROP_params: Struct((String key, Pod value)*).
+func parseControlParams(p pod) (map[string]float32, []string, bool) {
+	f, err := p.fields()
+	if err != nil {
+		return nil, nil, false
+	}
+	var vals map[string]float32
+	var order []string
+	for f.more() {
+		key := f.string()
+		val := f.pod()
+		if f.err != nil {
+			break
+		}
+		if fv, err := val.float(); err == nil {
+			if vals == nil {
+				vals = make(map[string]float32)
+			}
+			if _, seen := vals[key]; !seen {
+				order = append(order, key)
+			}
+			vals[key] = fv
+		}
+	}
+	return vals, order, len(vals) > 0
 }
 
 func parseProfile(v pod) (Profile, error) {
@@ -924,7 +1022,7 @@ func parseRouteInfo(v pod) (routeInfo, error) {
 	return r, nil
 }
 
-func (s *session) metadataEvent(op uint8, f *parser) error {
+func (s *session) metadataEvent(p *proxy, op uint8, f *parser) error {
 	if op != metadataEventProperty {
 		return nil
 	}
@@ -934,6 +1032,25 @@ func (s *session) metadataEvent(op uint8, f *parser) error {
 	value := f.string()
 	if f.err != nil {
 		return f.err
+	}
+	if p != nil && p == s.settingsMeta {
+		if subject != 0 {
+			return nil
+		}
+		switch key {
+		case "":
+			s.clockRate, s.clockForceRate = 0, 0
+			s.dirty = true
+		case keyClockRate:
+			r, _ := strconv.Atoi(strings.TrimSpace(value))
+			s.clockRate = max(r, 0)
+			s.dirty = true
+		case keyClockForceRate:
+			r, _ := strconv.Atoi(strings.TrimSpace(value))
+			s.clockForceRate = max(r, 0)
+			s.dirty = true
+		}
+		return nil
 	}
 	if subject != 0 {
 		if key == "" || key == keyTargetObject {
@@ -985,8 +1102,10 @@ func (n *node) current(now time.Time) (vols []float32, mute bool) {
 func (s *session) nextExpiry(now time.Time) time.Time {
 	var t time.Time
 	for _, n := range s.nodes {
-		if n.pendingUntil.After(now) && (t.IsZero() || n.pendingUntil.Before(t)) {
-			t = n.pendingUntil
+		for _, u := range [2]time.Time{n.pendingUntil, n.pendingEQUntil} {
+			if u.After(now) && (t.IsZero() || u.Before(t)) {
+				t = u
+			}
 		}
 	}
 	return t
@@ -1243,6 +1362,97 @@ func (s *session) setTarget(id uint32, target string) {
 	s.dirty = true
 }
 
+func (s *session) setEQGains(id uint32, gains map[string]float64) {
+	n := s.nodes[id]
+	if n == nil || len(n.controlParams) == 0 || len(gains) == 0 {
+		return
+	}
+	keys := slices.Sorted(maps.Keys(gains))
+	now := time.Now()
+	if n.pendingEQ == nil || !now.Before(n.pendingEQUntil) {
+		n.pendingEQ = make(map[string]float32, len(gains))
+	}
+	type kv struct {
+		k string
+		v float32
+	}
+	var pairs []kv
+	for _, k := range keys {
+		if _, ok := n.controlParams[k]; !ok {
+			continue
+		}
+		v := float32(gains[k])
+		if r, ok := n.paramRanges[k]; ok && r[0] < r[1] {
+			v = max(r[0], min(v, r[1]))
+		}
+		n.pendingEQ[k] = v
+		pairs = append(pairs, kv{k, v})
+	}
+	if len(pairs) == 0 {
+		return
+	}
+	s.send(n.proxy, methodSetParam, func(b *builder) {
+		b.structure(func() {
+			b.id(paramProps)
+			b.int(0)
+			b.object(objectProps, paramProps, func() {
+				b.prop(propParams)
+				b.structure(func() {
+					for _, kv := range pairs {
+						b.string(kv.k)
+						b.float(kv.v)
+					}
+				})
+			})
+		})
+	})
+	n.pendingEQUntil = now.Add(pendingWindow)
+	s.dirty = true
+}
+
+func (n *node) eqBands(now time.Time) []EQBand {
+	if len(n.controlParams) == 0 {
+		return nil
+	}
+	var bands []EQBand
+	pending := now.Before(n.pendingEQUntil)
+	for _, key := range n.controlOrder {
+		prefix, ctrl, ok := strings.Cut(key, ":")
+		if !ok || ctrl != "Gain" {
+			continue
+		}
+		gain := n.controlParams[key]
+		if pending {
+			if pv, ok := n.pendingEQ[key]; ok {
+				gain = pv
+			}
+		}
+		minDB, maxDB := -24.0, 24.0
+		if r, ok := n.paramRanges[key]; ok && r[0] < r[1] {
+			minDB, maxDB = float64(r[0]), float64(r[1])
+		}
+		bands = append(bands, EQBand{
+			Name:    prefix,
+			GainKey: key,
+			Freq:    float64(n.controlParams[prefix+":Freq"]),
+			Q:       float64(n.controlParams[prefix+":Q"]),
+			Gain:    float64(gain),
+			Min:     minDB,
+			Max:     maxDB,
+		})
+	}
+	if len(bands) == 0 {
+		return nil
+	}
+	slices.SortStableFunc(bands, func(a, b EQBand) int {
+		if a.Freq > 0 && b.Freq > 0 {
+			return cmp.Compare(a.Freq, b.Freq)
+		}
+		return 0
+	})
+	return bands
+}
+
 // alsaClient reports whether a client's registry properties are those of
 // PipeWire's ALSA plugin. The registry leaves out client.api, but the plugin
 // names the application "PipeWire ALSA [binary]".
@@ -1344,7 +1554,10 @@ func (s *session) linkInfo() (from, to map[uint32][]uint32, active map[uint32]bo
 }
 
 func (s *session) snapshot(now time.Time) *Snapshot {
-	snap := &Snapshot{Connected: true}
+	snap := &Snapshot{Connected: true, SampleRate: s.clockRate}
+	if s.clockForceRate > 0 {
+		snap.SampleRate = s.clockForceRate
+	}
 	from, to, active := s.linkInfo()
 	for _, id := range slices.Sorted(maps.Keys(s.nodes)) {
 		n := s.nodes[id]
@@ -1435,6 +1648,8 @@ func (s *session) nodeView(n *node, now time.Time) Node {
 			v.Channels = append(v.Channels, Channel{Name: name, Volume: math.Cbrt(float64(vol))})
 		}
 	}
+	v.EQBands = n.eqBands(now)
+	_, v.HasEQPreamp = n.controlParams[EQPreampKey]
 	v.Target = s.targets[n.id]
 	switch n.class {
 	case Sink:

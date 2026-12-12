@@ -22,15 +22,19 @@ import (
 func Run(args []string) error {
 	fs := flag.NewFlagSet("pipmix", flag.ExitOnError)
 	version := addVersionFlags(fs)
+	eq := addEQFlags(fs)
 	debug := addDebugFlags(fs)
 	values := addFlags(fs)
-	// The command line alone decides -version, so that PIPMIX_VERSION in the
-	// environment doesn't set it and a broken config file doesn't stop it.
+	// The command line alone decides -version and -eq.install/-eq.uninstall,
+	// so that env vars don't set them and a broken config file doesn't stop them.
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if version.print(os.Stdout) {
 		return nil
+	}
+	if handled, err := eq.run(os.Stdout); handled {
+		return err
 	}
 	version.lock()
 	if err := parseFlags(fs, args); err != nil {
