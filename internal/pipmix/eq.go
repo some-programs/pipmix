@@ -123,12 +123,17 @@ func (m *mixer) drawEQ(g *tui.Grid, h int) {
 	band := m.clampEQBand(n)
 	out := m.eqTargetSink(n)
 
-	// Header row: node title + output target.
+	// Header row: node title + output target + active/bypassed state.
 	p := g.Pen(contentX, listTop, m.width-2)
 	p.Text(n.Title, boldStyle)
 	if out != nil {
 		p.Text("  →  ", dimStyle)
 		p.Text(out.Title, plain)
+	}
+	if n.Default {
+		p.Text("  [active]", defaultTagStyle)
+	} else {
+		p.Text("  [bypassed]", errorStyle)
 	}
 	if len(nodes) > 1 {
 		p.Text(fmt.Sprintf("  (%d/%d)", slices.Index(nodes, n)+1, len(nodes)), dimStyle)
@@ -202,7 +207,7 @@ func (m *mixer) drawEQ(g *tui.Grid, h int) {
 			}
 		}
 
-		drawEQCurve(g, lay, band, focusGain, false, listTop+h, filters)
+		drawEQCurve(g, lay, band, focusGain, !n.Default, listTop+h, filters)
 	}
 
 	// Frequency labels below the curve, spaced to avoid overlap.

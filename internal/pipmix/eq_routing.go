@@ -7,6 +7,65 @@ import (
 	"github.com/some-programs/pipmix/internal/pw"
 )
 
+func (m *mixer) physicalSink(onlyDefault bool) *pw.Node {
+	for i := range m.snap.Nodes {
+		cand := &m.snap.Nodes[i]
+		if cand.Class == pw.Sink && len(cand.EQBands) == 0 && (!onlyDefault || cand.Default) {
+			return cand
+		}
+	}
+	return nil
+}
+
+// toggleEQBypass toggles true 1:1 bypass by switching PipeWire's default sink
+// between the EQ sink and the real physical output sink, handing off volume
+// and mute so perceived loudness stays constant.
+func (m *mixer) toggleEQBypass() command {
+	eq := m.currentEQ()
+	if eq == nil {
+		return notify("No PipeWire equalizer found")
+	}
+	if eq.Class != pw.Sink {
+		return notify("Bypass is only supported for equalizer sinks")
+	}
+	if eq.Default {
+		target := m.eqTargetSink(eq)
+		if target == nil {
+			target = m.physicalSink(false)
+		}
+		if target == nil {
+			return notify("No physical output device to bypass to")
+		}
+		m.copyVolume(eq, target)
+		m.client.SetDefault(target.ID)
+		return notify("Equalizer bypassed (direct to " + target.Title + ")")
+	}
+	// Enabling EQ: copy the current default physical sink's volume onto EQ
+	// and bring the hardware sink to unity so perceived loudness stays constant.
+	hw := m.physicalSink(true)
+	cur := m.eqTargetSink(eq)
+	if hw == nil {
+		hw = cur
+	}
+	var saveCmd command
+	if hw != nil {
+		m.copyVolume(hw, eq)
+		if stream := m.eqOutputStream(eq); stream != nil && (stream.Target != "" || cur != hw) {
+			m.client.SetTarget(stream.ID, sinkTargetKey(hw))
+			targetName := hw.Name
+			saveCmd = m.saveEQNow(eq, &targetName, "Equalizer active")
+		}
+	}
+	m.client.SetDefault(eq.ID)
+	if hw != nil {
+		m.setUnity(hw)
+	}
+	if saveCmd != nil {
+		return saveCmd
+	}
+	return notify("Equalizer active")
+}
+
 func sinkTargetKey(s *pw.Node) string {
 	if serial := s.Props["object.serial"]; serial != "" {
 		return serial

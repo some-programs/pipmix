@@ -122,15 +122,19 @@ func (m *mixer) tabKeys() section {
 	return section{"Tabs", bindings}
 }
 
-func generalKeys() section {
-	return section{"General", []binding{
+func (m *mixer) generalKeys() section {
+	bindings := []binding{
 		{[]string{"?"}, "Help for this tab", "", func(m *mixer) command {
 			m.help, m.helpOff = true, 0
 			return nil
 		}},
 		{[]string{"a"}, "Meters on or off", "", (*mixer).toggleMeters},
 		{[]string{"A"}, "Meter always or only focused", "", (*mixer).toggleMeterAlways},
-	}}
+	}
+	if m.opts.eq {
+		bindings = append(bindings, binding{[]string{"b"}, "Toggle EQ bypass", "", (*mixer).toggleEQBypass})
+	}
+	return section{"General", bindings}
 }
 
 func menuKeys() section {
@@ -173,7 +177,7 @@ func (m *mixer) tabSections() []section {
 	default:
 		own = []section{volumeKeys(m.opts)}
 	}
-	general := generalKeys()
+	general := m.generalKeys()
 	general.bindings = append(general.bindings, m.quitKeys.bindings...)
 	var sections []section
 	if m.tab == tabEQ {
