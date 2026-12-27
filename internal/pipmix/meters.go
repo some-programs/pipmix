@@ -86,6 +86,14 @@ func (m *mixer) meterTargetsItems(items []item) map[uint32]pulse.Target {
 	if m.metersOff() {
 		return nil
 	}
+	if m.tab == tabEQ {
+		if target := m.eqMeterNode(); target != nil {
+			if t, ok := meterTarget(m.snap, target); ok {
+				return map[uint32]pulse.Target{target.ID: t}
+			}
+		}
+		return nil
+	}
 	h := m.listHeight()
 	total := 0
 	for _, it := range items {
@@ -406,6 +414,10 @@ func (m *mixer) peak(it item, ch int) float64 {
 	if m.meterMode != modeAveragePeak {
 		return 0
 	}
+	return m.rawPeak(it, ch)
+}
+
+func (m *mixer) rawPeak(it item, ch int) float64 {
 	return m.fade(it.id) * channelLevel(m.dot[it.id], ch)
 }
 
