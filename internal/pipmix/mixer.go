@@ -147,9 +147,11 @@ type mixer struct {
 	help          bool
 	helpOff       int
 	drag          *drag
-	eqNode   uint32
-	eqBand   int
-	eqDrag   *eqDrag
+	eqNode        uint32
+	eqBand        int
+	eqDrag        *eqDrag
+	eqSaveSeq     int64
+	eqPendingSave *eqConfigData
 
 	notice    string
 	noticeErr bool
@@ -184,8 +186,14 @@ type noticeMsg struct {
 
 type noticeExpiredMsg int
 
+type eqSaveMsg int64
+
 func notify(text string) command {
 	return func() message { return noticeMsg{text: text} }
+}
+
+func notifyErr(prefix string, err error) command {
+	return func() message { return noticeMsg{text: prefix + ": " + err.Error(), err: true} }
 }
 
 func (m *mixer) waitSnapshot() command {
@@ -321,6 +329,14 @@ func (m *mixer) update(msg message) command {
 			m.notice = ""
 			m.scroll()
 			m.scrollHelp(0)
+		}
+	case eqSaveMsg:
+		if int64(msg) == m.eqSaveSeq && m.eqPendingSave != nil {
+			cfg := *m.eqPendingSave
+			m.eqPendingSave = nil
+			if err := saveEQConfig(cfg); err != nil {
+				return notifyErr("Save EQ", err)
+			}
 		}
 	}
 	return nil

@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -54,18 +56,14 @@ var defaultEQBands = []eqBandSpec{
 	{Name: "eq_band_15", Freq: 16000, Q: 0.7},
 }
 
-func eqBandSpecs(bands []pw.EQBand, overrides map[string]float64) []eqBandSpec {
+func eqBandSpecs(bands []pw.EQBand) []eqBandSpec {
 	specs := make([]eqBandSpec, len(bands))
 	for i, b := range bands {
-		gain := b.Gain
-		if v, ok := overrides[b.Name]; ok {
-			gain = v
-		}
 		q := b.Q
 		if q <= 0 {
 			q = 1.6
 		}
-		specs[i] = eqBandSpec{Name: b.Name, Freq: b.Freq, Q: q, Gain: gain}
+		specs[i] = eqBandSpec{Name: b.Name, Freq: b.Freq, Q: q, Gain: b.Gain}
 	}
 	return specs
 }
@@ -188,12 +186,57 @@ func writeFileAtomic(path string, data []byte) error {
 	return nil
 }
 
+var (
+	reEQBandGain = regexp.MustCompile(`name\s*=\s*(\S+)\b[^}]*"Gain"\s*=\s*([-+]?\d+(?:\.\d+)?)`)
+	reEQPreamp   = regexp.MustCompile(`name\s*=\s*eq_preamp\b[^}]*"Gain 1"\s*=\s*([-+]?\d+(?:\.\d+)?)`)
+	reEQTarget   = regexp.MustCompile(`target\.object\s*=\s*"([^"]*)"`)
+)
+
+// mergeExistingEQConfig preserves saved band gains, preamp, and pinned
+// target.object from an existing pipmix-eq.conf when reinstalling/upgrading it.
+func mergeExistingEQConfig(existing []byte) eqConfigData {
+	bands := make([]eqBandSpec, len(defaultEQBands))
+	copy(bands, defaultEQBands)
+	gains := make(map[string]float64)
+	for _, m := range reEQBandGain.FindAllSubmatch(existing, -1) {
+		if g, err := strconv.ParseFloat(string(m[2]), 64); err == nil {
+			gains[string(m[1])] = g
+		}
+	}
+	pwBands := make([]pw.EQBand, len(bands))
+	for i := range bands {
+		if g, ok := gains[bands[i].Name]; ok {
+			bands[i].Gain = g
+		}
+		pwBands[i] = pw.EQBand{Name: bands[i].Name, Freq: bands[i].Freq, Q: bands[i].Q, Gain: bands[i].Gain}
+	}
+	preamp := eqAutoPreampLinear(pwBands, eqDefaultSampleRate)
+	if m := reEQPreamp.FindSubmatch(existing); m != nil {
+		if g, err := strconv.ParseFloat(string(m[1]), 64); err == nil && g > 0 {
+			preamp = g
+		}
+	}
+	var target string
+	if m := reEQTarget.FindSubmatch(existing); m != nil {
+		target = string(m[1])
+	}
+	return eqConfigData{
+		Bands:  bands,
+		Preamp: preamp,
+		Target: target,
+	}
+}
+
 func installEQ() (path string, restarted bool, err error) {
 	path, err = eqConfigPath()
 	if err != nil {
 		return "", false, err
 	}
-	data, err := renderEQConfig(eqConfigData{Bands: defaultEQBands})
+	cfg := eqConfigData{Bands: defaultEQBands}
+	if existing, err := os.ReadFile(path); err == nil {
+		cfg = mergeExistingEQConfig(existing)
+	}
+	data, err := renderEQConfig(cfg)
 	if err != nil {
 		return "", false, err
 	}

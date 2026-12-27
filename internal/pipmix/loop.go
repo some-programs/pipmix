@@ -44,6 +44,7 @@ func run(ctx context.Context, m *mixer) error {
 		return err
 	}
 	defer t.Close()
+	defer m.flushEQSave()
 
 	msgs := make(chan message, 16)
 	exec := func(c command) {

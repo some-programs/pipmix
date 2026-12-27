@@ -184,9 +184,57 @@ func TestEQDisabled(t *testing.T) {
 	}
 }
 
+func TestEQSaveConfig(t *testing.T) {
+	confPath, _ := stubEQInstall(t)
+	if _, _, err := installEQ(); err != nil {
+		t.Fatal(err)
+	}
+
+	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
+	m.snap = eqSnapshot()
+	m.setSize(80, 24)
+	m.handleKey("7")
+
+	before := eqBandTargets(m.currentEQ().EQBands, m.eqSampleRate())
+	m.handleKey("k") // boost eq_band_1 target by +1.0 dB
+	m.flushEQSave()
+
+	after := eqBandTargets(m.currentEQ().EQBands, m.eqSampleRate())
+	if math.Abs((after[0]-before[0])-1.0) > 0.15 {
+		t.Fatalf("band 1 target after k = %.2f (was %.2f), want +1.0 dB", after[0], before[0])
+	}
+	data, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `name = eq_band_1 `) || !strings.Contains(string(data), `name = eq_preamp `) {
+		t.Errorf("EQ config not persisted:\n%s", data)
+	}
+
+	// Reinstalling preserves existing band gains and preamp (e.g. when auto-gain was disabled).
+	unityCfg := strings.Replace(string(data), `"Gain 1" = `, `"Gain 1" = 1.0000 # `, 1)
+	if err := os.WriteFile(confPath, []byte(unityCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := installEQ(); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"Gain 1" = 1.0000`) {
+		t.Errorf("reinstall clobbered existing eq_preamp:\n%s", data)
+	}
+}
+
 func TestEQ15BandCurveAndDraw(t *testing.T) {
 	if len(defaultEQBands) != 15 {
 		t.Fatalf("len(defaultEQBands) = %d, want 15", len(defaultEQBands))
+	}
+	confPath, _ := stubEQInstall(t)
+	if _, _, err := installEQ(); err != nil {
+		t.Fatal(err)
 	}
 	bands := make([]pw.EQBand, len(defaultEQBands))
 	for i, b := range defaultEQBands {
@@ -228,12 +276,24 @@ func TestEQ15BandCurveAndDraw(t *testing.T) {
 	m.handleMouse(tui.MouseEvent{Kind: tui.MouseClick, Button: tui.MouseLeft, X: lay.bandX(0), Y: yPlus6})
 	m.handleMouse(tui.MouseEvent{Kind: tui.MouseMotion, Button: tui.MouseLeft, X: lay.bandX(4), Y: yPlus6})
 	m.handleMouse(tui.MouseEvent{Kind: tui.MouseRelease, Button: tui.MouseLeft, X: lay.bandX(4), Y: yPlus6})
+	m.flushEQSave()
 
 	targets := eqBandTargets(m.currentEQ().EQBands, m.eqSampleRate())
 	for i := 0; i <= 4; i++ {
 		if math.Abs(targets[i]-6.0) > 0.25 {
 			t.Errorf("freehand drag band %d curve = %.2f dB, want ~6.0 dB", i+1, targets[i])
 		}
+	}
+
+	data, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `name = eq_preamp label = mixer`) {
+		t.Errorf("saved config missing eq_preamp node:\n%s", data)
+	}
+	if strings.Contains(string(data), `"Gain 1" = 1.0000`) {
+		t.Errorf("saved config did not attenuate eq_preamp for +6 dB boost:\n%s", data)
 	}
 
 	// Drawing a flat +6 dB line across all 15 bands produces a smooth flat response.
@@ -271,6 +331,13 @@ func TestEQ15BandCurveAndDraw(t *testing.T) {
 	if !strings.Contains(view, "auto-gain off") || strings.Contains(view, "auto-gain -") {
 		t.Errorf("view after g off missing auto-gain off:\n%s", view)
 	}
+	data, err = os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"Gain 1" = 1.0000`) {
+		t.Errorf("saved config with auto-gain off did not reset eq_preamp to 1.0000:\n%s", data)
+	}
 
 	// Pressing g again re-enables auto-gain and restores attenuation.
 	if cmd := m.handleKey("g"); cmd == nil {
@@ -281,6 +348,13 @@ func TestEQ15BandCurveAndDraw(t *testing.T) {
 	view = ansi.Strip(m.view())
 	if !strings.Contains(view, "auto-gain -") {
 		t.Errorf("view after g on missing auto-gain attenuation:\n%s", view)
+	}
+	data, err = os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"Gain 1" = 1.0000`) {
+		t.Errorf("saved config with auto-gain on did not attenuate eq_preamp:\n%s", data)
 	}
 
 	// Without eq_preamp on pipmix's EQ node, show the reinstall hint instead of auto-gain.

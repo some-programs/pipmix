@@ -16,6 +16,7 @@ const (
 	eqScale      = 24.0
 	eqBarMinRows = 2*6 + 1  // 6 levels each side (+/-) + 0 dB center row
 	eqBarMaxRows = 2*24 + 1 // 24 rows each side (+/-) + 0 dB center row
+	eqSaveDelay  = 500 * time.Millisecond
 	eqNodeName   = "effect_input.pipmix_eq"
 )
 
@@ -343,7 +344,7 @@ func (m *mixer) toggleEQAutoGain() command {
 	if m.opts.eqAutoGain {
 		msg = "Auto-gain on"
 	}
-	return notify(msg)
+	return m.saveEQNow(n, nil, msg)
 }
 
 // sendEQGains updates n.EQBands to newGains and sends changed band gains along
@@ -388,7 +389,7 @@ func (m *mixer) editEQTargets(missingMsg string, edit func(n *pw.Node, targets [
 		return nil
 	}
 	m.setEQTargets(n, targets)
-	return nil
+	return m.scheduleEQSave(n)
 }
 
 func clampEQTarget(v float64) float64 {
@@ -416,10 +417,7 @@ func (m *mixer) applyEQGains(n *pw.Node, gainsByName map[string]float64, okMsg s
 		newGains[i] = max(b.Min, min(gainsByName[b.Name], b.Max))
 	}
 	m.sendEQGains(n, newGains)
-	if okMsg != "" {
-		return notify(okMsg)
-	}
-	return nil
+	return m.saveEQNow(n, nil, okMsg)
 }
 
 func (m *mixer) resetEQ() command {
@@ -428,6 +426,52 @@ func (m *mixer) resetEQ() command {
 		return notify("No PipeWire equalizer found")
 	}
 	return m.applyEQGains(n, nil, "Equalizer flattened")
+}
+
+func (m *mixer) eqConfig(n *pw.Node, targetOverride *string) eqConfigData {
+	var target string
+	if targetOverride != nil {
+		target = *targetOverride
+	}
+	return eqConfigData{
+		Bands:  eqBandSpecs(n.EQBands),
+		Preamp: m.eqPreampLinear(n.EQBands),
+		Target: target,
+	}
+}
+
+func (m *mixer) saveEQNow(n *pw.Node, targetOverride *string, okMsg string) command {
+	if n != nil && n.Name == eqNodeName {
+		m.eqPendingSave = nil
+		m.eqSaveSeq++
+		if err := saveEQConfig(m.eqConfig(n, targetOverride)); err != nil {
+			return notifyErr("Save EQ", err)
+		}
+	}
+	if okMsg != "" {
+		return notify(okMsg)
+	}
+	return nil
+}
+
+func (m *mixer) scheduleEQSave(n *pw.Node) command {
+	if n == nil || n.Name != eqNodeName {
+		return nil
+	}
+	cfg := m.eqConfig(n, nil)
+	m.eqPendingSave = &cfg
+	m.eqSaveSeq++
+	return after(eqSaveDelay, eqSaveMsg(m.eqSaveSeq))
+}
+
+func (m *mixer) flushEQSave() {
+	if m.eqPendingSave == nil {
+		return
+	}
+	cfg := *m.eqPendingSave
+	m.eqPendingSave = nil
+	m.eqSaveSeq++
+	_ = saveEQConfig(cfg)
 }
 
 func (m *mixer) installEQAction() command {
@@ -528,7 +572,11 @@ func (m *mixer) eqMouse(ev tui.MouseEvent) command {
 	if ev.Kind == tui.MouseRelease {
 		if m.eqDrag != nil {
 			m.flushEQDrag(true)
+			dirty := m.eqDrag.dirty
 			m.eqDrag = nil
+			if dirty {
+				return m.scheduleEQSave(m.currentEQ())
+			}
 		}
 		return nil
 	}
