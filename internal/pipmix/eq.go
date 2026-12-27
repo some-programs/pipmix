@@ -121,9 +121,15 @@ func (m *mixer) drawEQ(g *tui.Grid, h int) {
 	}
 	nodes := m.eqNodes()
 	band := m.clampEQBand(n)
+	out := m.eqTargetSink(n)
 
+	// Header row: node title + output target.
 	p := g.Pen(contentX, listTop, m.width-2)
 	p.Text(n.Title, boldStyle)
+	if out != nil {
+		p.Text("  →  ", dimStyle)
+		p.Text(out.Title, plain)
+	}
 	if len(nodes) > 1 {
 		p.Text(fmt.Sprintf("  (%d/%d)", slices.Index(nodes, n)+1, len(nodes)), dimStyle)
 	}
@@ -428,8 +434,21 @@ func (m *mixer) resetEQ() command {
 	return m.applyEQGains(n, nil, "Equalizer flattened")
 }
 
+// eqPinnedTargetName returns the stable node.name of eq's pinned output sink,
+// or "" if eq is using automatic routing.
+func (m *mixer) eqPinnedTargetName(eq *pw.Node) string {
+	stream := m.eqOutputStream(eq)
+	if stream == nil || stream.Target == "" {
+		return ""
+	}
+	if dst := m.eqTargetSink(eq); dst != nil && dst.Name != "" {
+		return dst.Name
+	}
+	return stream.Target
+}
+
 func (m *mixer) eqConfig(n *pw.Node, targetOverride *string) eqConfigData {
-	var target string
+	target := m.eqPinnedTargetName(n)
 	if targetOverride != nil {
 		target = *targetOverride
 	}

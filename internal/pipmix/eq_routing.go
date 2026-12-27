@@ -7,6 +7,36 @@ import (
 	"github.com/some-programs/pipmix/internal/pw"
 )
 
+func sinkTargetKey(s *pw.Node) string {
+	if serial := s.Props["object.serial"]; serial != "" {
+		return serial
+	}
+	return s.Name
+}
+
+func (m *mixer) copyVolume(src, dst *pw.Node) {
+	if src == nil || dst == nil || len(src.Channels) == 0 {
+		return
+	}
+	if len(src.Channels) == len(dst.Channels) {
+		for i, c := range src.Channels {
+			m.client.SetVolume(dst.ID, i, c.Volume, max(m.opts.limit, c.Volume))
+		}
+	} else {
+		v := src.Channels[0].Volume
+		m.client.SetVolume(dst.ID, -1, v, max(m.opts.limit, v))
+	}
+	m.client.SetMute(dst.ID, src.Mute)
+}
+
+func (m *mixer) setUnity(n *pw.Node) {
+	if n == nil {
+		return
+	}
+	m.client.SetVolume(n.ID, -1, 1.0, m.opts.limit)
+	m.client.SetMute(n.ID, false)
+}
+
 // activeEQ returns the EQ sink that is currently PipeWire's default sink, or nil.
 func (m *mixer) activeEQ() *pw.Node {
 	if !m.opts.eq {
@@ -38,6 +68,28 @@ func (m *mixer) volumeNodeID(it item) uint32 {
 		return eq.ID
 	}
 	return it.id
+}
+
+// switchEQTarget redirects eq's output stream to newSink (or Automatic when
+// newSink is nil) and persists target.object in pipmix-eq.conf. When eq is
+// active and switching to a different physical sink, unity gain moves to
+// newSink and the previous target sink gets eq's volume back.
+func (m *mixer) switchEQTarget(eq *pw.Node, streamID uint32, targetKey string, newSink *pw.Node, okMsg string) command {
+	if eq.Default && newSink != nil {
+		oldTarget := m.eqTargetSink(eq)
+		if oldTarget == nil || oldTarget.ID != newSink.ID {
+			m.setUnity(newSink)
+			if oldTarget != nil {
+				m.copyVolume(eq, oldTarget)
+			}
+		}
+	}
+	m.client.SetTarget(streamID, targetKey)
+	targetName := ""
+	if newSink != nil {
+		targetName = newSink.Name
+	}
+	return m.saveEQNow(eq, &targetName, okMsg)
 }
 
 func isEQPair(eq, stream *pw.Node) bool {
@@ -164,4 +216,42 @@ func (m *mixer) eqTargetSink(n *pw.Node) *pw.Node {
 		}
 	}
 	return m.findSinkByTarget(stream.Target)
+}
+
+func (m *mixer) openEQOutputMenu() command {
+	n := m.currentEQ()
+	if n == nil {
+		return notify("No PipeWire equalizer found")
+	}
+	stream := m.eqOutputStream(n)
+	if stream == nil {
+		return notify(n.Title + " has no output stream to route")
+	}
+	var sinks []*pw.Node
+	for i := range m.snap.Nodes {
+		cand := &m.snap.Nodes[i]
+		if cand.Class == pw.Sink && cand.ID != n.ID {
+			sinks = append(sinks, cand)
+		}
+	}
+	if len(sinks) == 0 {
+		return notify("No other output devices available")
+	}
+	cur := m.eqTargetSink(n)
+	mn := &menu{kind: menuEQOutput, target: stream.ID, title: "Output of " + n.Title}
+	autoActive := stream.Target == ""
+	mn.items = append(mn.items, menuItem{label: "Automatic", target: "", active: autoActive})
+	for _, s := range sinks {
+		active := cur != nil && cur.ID == s.ID && !autoActive
+		if active {
+			mn.cursor = len(mn.items)
+		}
+		label := s.Title
+		if cur != nil && cur.ID == s.ID && autoActive {
+			label += " (current)"
+		}
+		mn.items = append(mn.items, menuItem{label: label, target: sinkTargetKey(s), active: active})
+	}
+	m.menu = mn
+	return nil
 }

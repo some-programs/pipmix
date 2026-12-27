@@ -77,6 +77,7 @@ type menuKind int
 const (
 	menuRoute menuKind = iota
 	menuProfile
+	menuEQOutput
 )
 
 type menu struct {
@@ -90,6 +91,7 @@ type menu struct {
 type menuItem struct {
 	label  string
 	index  int32
+	target string
 	active bool
 	dim    bool
 }
@@ -863,6 +865,13 @@ func (m *mixer) setDefault() command {
 	if i < 0 || it.node == nil || (it.node.Class != pw.Sink && it.node.Class != pw.Source) {
 		return notify("Only output and input devices can be the default")
 	}
+	if it.node.Class == pw.Sink {
+		if eq := m.activeEQ(); eq != nil {
+			if stream := m.eqOutputStream(eq); stream != nil {
+				return m.switchEQTarget(eq, stream.ID, sinkTargetKey(it.node), it.node, "")
+			}
+		}
+	}
 	m.client.SetDefault(it.id)
 	return nil
 }
@@ -905,15 +914,22 @@ func (m *mixer) openProfileMenu() command {
 	return nil
 }
 
-func (m *mixer) choose() {
+func (m *mixer) choose() command {
 	mn := m.menu
 	it := mn.items[mn.cursor]
-	if mn.kind == menuRoute {
-		m.client.SetRoute(mn.target, it.index)
-	} else {
-		m.client.SetProfile(mn.target, it.index)
-	}
 	m.menu = nil
+	switch mn.kind {
+	case menuRoute:
+		m.client.SetRoute(mn.target, it.index)
+	case menuProfile:
+		m.client.SetProfile(mn.target, it.index)
+	case menuEQOutput:
+		if eq := m.currentEQ(); eq != nil {
+			return m.switchEQTarget(eq, mn.target, it.target, m.findSinkByTarget(it.target), "")
+		}
+		m.client.SetTarget(mn.target, it.target)
+	}
+	return nil
 }
 
 func (m *mixer) setTab(t tab) {

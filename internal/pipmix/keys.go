@@ -72,6 +72,7 @@ func eqKeys() section {
 		{[]string{"0", "c", "u"}, "Flatten band to 0 dB", "middle click", (*mixer).flattenEQBand},
 		{[]string{"r"}, "Reset all bands to 0 dB", "", (*mixer).resetEQ},
 		{[]string{"g"}, "Toggle auto-gain", "", (*mixer).toggleEQAutoGain},
+		{[]string{"o"}, "Choose EQ output device", "", (*mixer).openEQOutputMenu},
 		{[]string{"i"}, "Install PipeWire EQ and restart", "", (*mixer).installEQAction},
 		{[]string{"["}, "Previous equalizer", "", func(m *mixer) command { m.cycleEQNode(-1); return nil }},
 		{[]string{"]"}, "Next equalizer", "", func(m *mixer) command { m.cycleEQNode(1); return nil }},
@@ -138,7 +139,7 @@ func menuKeys() section {
 		{[]string{"j", "down", "ctrl+n"}, "Move down", "", func(m *mixer) command { m.moveMenu(1); return nil }},
 		{[]string{"g", "home"}, "Go to top", "", func(m *mixer) command { m.moveMenu(-len(m.menu.items)); return nil }},
 		{[]string{"G", "end"}, "Go to bottom", "", func(m *mixer) command { m.moveMenu(len(m.menu.items)); return nil }},
-		{[]string{"enter", "space"}, "Choose", "click", func(m *mixer) command { m.choose(); return nil }},
+		{[]string{"enter", "space"}, "Choose", "click", (*mixer).choose},
 		{[]string{"esc", "q"}, "Close", "click outside", func(m *mixer) command { m.menu = nil; return nil }},
 	}}
 }

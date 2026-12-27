@@ -127,8 +127,8 @@ func TestEQRoutingAndProxy(t *testing.T) {
 	m.setSize(90, 24)
 	m.handleKey("7")
 
-	if view := ansi.Strip(m.view()); !strings.Contains(view, "+2.8") {
-		t.Errorf("EQ view missing band value:\n%s", view)
+	if view := ansi.Strip(m.view()); !strings.Contains(view, "Headphones") || !strings.Contains(view, "+2.8") {
+		t.Errorf("EQ view missing target or band value:\n%s", view)
 	}
 
 	// Normal tabs hide EQ sink & paired stream; Headphones proxies EQ's volume.
@@ -424,6 +424,36 @@ func TestEQ15BandCurveAndDraw(t *testing.T) {
 	m2.handleKey("k")
 	if m2.snap.Nodes[0].EQPreamp != 1.0 {
 		t.Errorf("EQPreamp with auto-gain off = %v, want 1.0", m2.snap.Nodes[0].EQPreamp)
+	}
+
+	m.snap.Nodes[0].Name = eqNodeName
+	m.snap.Nodes[0].HasEQPreamp = true
+
+	// Selecting Speakers via the output menu persists target.object by node.name.
+	m.handleKey("o")
+	m.handleKey("j") // Headphones
+	m.handleKey("j") // Speakers
+	if cmd := m.handleKey("enter"); cmd != nil {
+		cmd()
+	}
+	data, err = os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `target.object = "alsa_output.speakers"`) {
+		t.Errorf("target.object not persisted in config:\n%s", data)
+	}
+
+	// Reinstalling preserves existing band gains and pinned target.object.
+	if _, _, err := installEQ(); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `target.object = "alsa_output.speakers"`) || !strings.Contains(string(data), `name = eq_preamp label = mixer`) {
+		t.Errorf("reinstall lost target.object or eq_preamp:\n%s", data)
 	}
 }
 

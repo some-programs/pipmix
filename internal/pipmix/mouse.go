@@ -250,7 +250,7 @@ func (m *mixer) menuMouse(mouse tui.MouseEvent) command {
 		first, n := m.menuRows()
 		if k := mouse.Y - y - 2; mouse.Button == tui.MouseLeft && k >= 0 && k < n && first+k < len(m.menu.items) {
 			m.menu.cursor = first + k
-			m.choose()
+			return m.choose()
 		}
 	case tui.MouseWheel:
 		if mouse.Button == tui.MouseWheelUp {
