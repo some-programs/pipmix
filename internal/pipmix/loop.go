@@ -99,7 +99,11 @@ func run(ctx context.Context, m *mixer) error {
 				full = true
 			case tui.MouseEvent:
 				if ev.Kind == tui.MouseMotion {
-					m.dragTo(ev)
+					if m.tab == tabEQ {
+						m.eqDragTo(ev)
+					} else {
+						m.dragTo(ev)
+					}
 				} else {
 					exec(m.handleMouse(ev))
 					m.watchMeters()
@@ -168,9 +172,11 @@ func run(ctx context.Context, m *mixer) error {
 				}
 			}
 		}
-		if m.drag != nil && m.drag.last != m.drag.sent && frameC == nil {
-			timer.Reset(max(m.dragInterval()-time.Since(m.drag.sentAt), time.Millisecond))
-			frameC = timer.C
+		if frameC == nil {
+			if wait, ok := m.nextDragWait(); ok {
+				timer.Reset(wait)
+				frameC = timer.C
+			}
 		}
 	}
 }

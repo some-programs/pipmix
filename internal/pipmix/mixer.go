@@ -23,10 +23,11 @@ const (
 	tabOutputs
 	tabInputs
 	tabCards
+	tabEQ
 	tabCount
 )
 
-var tabNames = [tabCount]string{"Default", "Playback", "Recording", "Output Devices", "Input Devices", "Cards"}
+var tabNames = [tabCount]string{"Default", "Playback", "Recording", "Output Devices", "Input Devices", "Cards", "EQ"}
 
 var tabClasses = [tabCards][]pw.Class{{pw.Sink, pw.Playback, pw.Recording, pw.Source}, {pw.Playback}, {pw.Recording}, {pw.Sink}, {pw.Source}}
 
@@ -138,14 +139,17 @@ type mixer struct {
 	act          activity
 	redraw       bool // the screen needs drawing for a change made outside update
 
-	tab      tab
-	focus    [tabCount]focus
-	offset   [tabCount]int
-	unlocked map[string]bool
-	menu     *menu
-	help     bool
-	helpOff  int
-	drag     *drag
+	tab           tab
+	focus         [tabCount]focus
+	offset        [tabCount]int
+	unlocked      map[string]bool
+	menu          *menu
+	help          bool
+	helpOff       int
+	drag          *drag
+	eqNode   uint32
+	eqBand   int
+	eqDrag   *eqDrag
 
 	notice    string
 	noticeErr bool
@@ -327,6 +331,9 @@ func (m *mixer) update(msg message) command {
 // then input devices, then recording streams.
 func (m *mixer) items(t tab) []item {
 	var items, fixed, outputs, inputs, recording, hidden []item
+	if t == tabEQ {
+		return nil
+	}
 	if t == tabCards {
 		for i := range m.snap.Cards {
 			c := &m.snap.Cards[i]

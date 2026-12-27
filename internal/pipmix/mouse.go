@@ -13,6 +13,9 @@ func (m *mixer) handleMouse(ev tui.MouseEvent) command {
 	if m.menu != nil {
 		return m.menuMouse(ev)
 	}
+	if m.tab == tabEQ && !m.help && (ev.Y > 0 || ev.Kind == tui.MouseRelease || (ev.Kind == tui.MouseMotion && m.eqDrag != nil)) {
+		return m.eqMouse(ev)
+	}
 	switch ev.Kind {
 	case tui.MouseClick:
 		return m.click(ev)
@@ -37,7 +40,7 @@ func (m *mixer) handleMouse(ev tui.MouseEvent) command {
 
 func (m *mixer) click(mouse tui.MouseEvent) command {
 	if mouse.Y == 0 && mouse.Button == tui.MouseLeft {
-		for _, s := range tabSpans() {
+		for _, s := range m.tabSpans() {
 			if mouse.X >= s.start && mouse.X < s.end {
 				m.setTab(s.tab)
 			}
@@ -131,9 +134,10 @@ func (m *mixer) dragTo(mouse tui.MouseEvent) {
 	}
 }
 
-// flushDrag sends a throttled drag volume once the frame interval has
+// flushDrag sends a throttled drag update once the frame interval has
 // elapsed, or immediately when force is true.
 func (m *mixer) flushDrag(force bool) {
+	m.flushEQDrag(force)
 	d := m.drag
 	if d == nil || d.last == d.sent {
 		return
@@ -144,6 +148,19 @@ func (m *mixer) flushDrag(force bool) {
 	}
 	d.sent, d.sentAt = d.last, now
 	m.client.SetVolume(d.node, d.channel, d.last, m.opts.limit)
+}
+
+func (m *mixer) nextDragWait() (time.Duration, bool) {
+	var sentAt time.Time
+	switch {
+	case m.drag != nil && m.drag.last != m.drag.sent:
+		sentAt = m.drag.sentAt
+	case m.eqDrag != nil && len(m.eqDrag.pending) > 0:
+		sentAt = m.eqDrag.sentAt
+	default:
+		return 0, false
+	}
+	return max(m.dragInterval()-time.Since(sentAt), time.Millisecond), true
 }
 
 func (m *mixer) volumeAt(x int) float64 {

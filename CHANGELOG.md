@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Added `-eq.install` and `-eq.uninstall` flags to install or remove the PipeWire filter-chain equalizer.
+- Added an EQ tab (`7` / `eq`):
+  - Band gain sliders and automatic persistence.
 
 ## v0.9.0 - 2026-12-02
 
