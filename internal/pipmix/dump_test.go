@@ -49,3 +49,29 @@ func TestDumpNotConnected(t *testing.T) {
 		t.Errorf("err = %v, want all three not connected", err)
 	}
 }
+
+func TestDumpNodesEQ(t *testing.T) {
+	s := &pw.Snapshot{
+		Connected:  true,
+		SampleRate: 96000,
+		Nodes: []pw.Node{{
+			ID:          37,
+			Class:       pw.Sink,
+			Name:        eqNodeName,
+			Title:       "Equalizer Sink",
+			HasEQPreamp: true,
+			EQPreamp:    0.5,
+			EQBands: []pw.EQBand{
+				{Name: "eq_band_1", Freq: 100, Q: 1.2, Gain: 3.5},
+			},
+		}},
+	}
+	var out bytes.Buffer
+	dumpNodes(&out, s, nil, defaultOptions(), nil)
+	got := out.String()
+	for _, want := range []string{"eq: 1 bands, preamp=0.5000 (-6.0 dB)", "eq_band_1", "100 Hz", "Q=1.2", "+3.5 dB"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("dumpNodes missing %q:\n%s", want, got)
+		}
+	}
+}
