@@ -93,6 +93,7 @@ func (m *mixer) meterTargetsItems(items []item) map[uint32]pulse.Target {
 	}
 	off := min(m.offset[m.tab], max(total-h, 0))
 	targets := make(map[uint32]pulse.Target)
+	_, eqTarget := m.eqProxyTarget()
 	y := 0
 	for _, it := range items {
 		top := y
@@ -100,10 +101,16 @@ func (m *mixer) meterTargetsItems(items []item) map[uint32]pulse.Target {
 		if y <= off || top >= off+h {
 			continue
 		}
-		if !meterable(it.node) {
+		// Use the unproxied physical sink when building the meter target so its
+		// channel count matches meterNode even when proxying a stereo EQ sink.
+		n := it.node
+		if eqTarget != nil && it.id == eqTarget.ID {
+			n = eqTarget
+		}
+		if !meterable(n) {
 			continue
 		}
-		if t, ok := meterTarget(m.snap, it.node); ok {
+		if t, ok := meterTarget(m.snap, n); ok {
 			targets[it.id] = t
 		}
 	}

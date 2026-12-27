@@ -1,0 +1,167 @@
+package pipmix
+
+import (
+	"math"
+	"strings"
+
+	"github.com/some-programs/pipmix/internal/pw"
+)
+
+// activeEQ returns the EQ sink that is currently PipeWire's default sink, or nil.
+func (m *mixer) activeEQ() *pw.Node {
+	if !m.opts.eq {
+		return nil
+	}
+	for i := range m.snap.Nodes {
+		if eq := &m.snap.Nodes[i]; len(eq.EQBands) > 0 && eq.Default && eq.Class == pw.Sink {
+			return eq
+		}
+	}
+	return nil
+}
+
+// eqProxyTarget returns the physical output sink that the active EQ is feeding,
+// along with the active EQ sink itself, or (nil, nil) if no EQ is active.
+func (m *mixer) eqProxyTarget() (eq, target *pw.Node) {
+	eq = m.activeEQ()
+	if eq == nil {
+		return nil, nil
+	}
+	return eq, m.eqTargetSink(eq)
+}
+
+// volumeNodeID returns the PipeWire node ID whose volume/mute should be
+// modified for item it: when the EQ is active and it is the EQ's physical
+// target sink, volume/mute changes go to the EQ sink instead.
+func (m *mixer) volumeNodeID(it item) uint32 {
+	if eq, target := m.eqProxyTarget(); target != nil && it.id == target.ID {
+		return eq.ID
+	}
+	return it.id
+}
+
+func isEQPair(eq, stream *pw.Node) bool {
+	if stream.ID == eq.ID || stream.Class != pw.Playback {
+		return false
+	}
+	if group := eq.Props["node.link-group"]; group != "" && stream.Props["node.link-group"] == group {
+		return true
+	}
+	suffix, ok := strings.CutPrefix(eq.Name, "effect_input.")
+	return ok && stream.Name == "effect_output."+suffix
+}
+
+// isEQInternal reports whether n is an EQ sink or its paired effect_output
+// playback stream, both of which are hidden from normal mixer tabs. An active
+// EQ sink with no known target sink stays visible so its volume remains
+// controllable.
+func (m *mixer) isEQInternal(n *pw.Node) bool {
+	if !m.opts.eq || n == nil {
+		return false
+	}
+	if len(n.EQBands) > 0 {
+		if n.Default && n.Class == pw.Sink && m.eqTargetSink(n) == nil {
+			return false
+		}
+		return true
+	}
+	if n.Class != pw.Playback {
+		return false
+	}
+	for i := range m.snap.Nodes {
+		if eq := &m.snap.Nodes[i]; len(eq.EQBands) > 0 && isEQPair(eq, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// isEffectiveDefaultSink reports whether sink n should be treated as the
+// default output: either it is the default sink itself, or the default sink is
+// an active EQ sink that outputs to n.
+func (m *mixer) isEffectiveDefaultSink(n *pw.Node) bool {
+	if n == nil || n.Class != pw.Sink {
+		return false
+	}
+	if n.Default {
+		return true
+	}
+	_, target := m.eqProxyTarget()
+	return target != nil && target.ID == n.ID
+}
+
+// eqOutputStream returns the playback stream paired with filter-chain EQ node n.
+func (m *mixer) eqOutputStream(n *pw.Node) *pw.Node {
+	if n == nil {
+		return nil
+	}
+	for i := range m.snap.Nodes {
+		if cand := &m.snap.Nodes[i]; isEQPair(n, cand) {
+			return cand
+		}
+	}
+	return nil
+}
+
+// needsUnity reports whether n is muted or has a channel that is not at 100%.
+func needsUnity(n *pw.Node) bool {
+	if n.Mute {
+		return true
+	}
+	for _, c := range n.Channels {
+		if math.Abs(c.Volume-1.0) > 0.001 {
+			return true
+		}
+	}
+	return false
+}
+
+// resetEQOutputVolumes sets the output stream of every equalizer to 100% and
+// unmuted. pipmix hides these streams, so the user cannot see or correct their
+// volume, and WirePlumber saves and restores whatever volume they last had.
+// The volume of an equalizer is controlled on its sink instead.
+func (m *mixer) resetEQOutputVolumes() {
+	if !m.opts.eq || m.client == nil || m.snap == nil {
+		return
+	}
+	for i := range m.snap.Nodes {
+		eq := &m.snap.Nodes[i]
+		if len(eq.EQBands) == 0 {
+			continue
+		}
+		stream := m.eqOutputStream(eq)
+		if stream == nil || !needsUnity(stream) {
+			continue
+		}
+		m.client.SetVolume(stream.ID, -1, 1.0, 1.0)
+		m.client.SetMute(stream.ID, false)
+	}
+}
+
+func (m *mixer) findSinkByTarget(target string) *pw.Node {
+	if target == "" {
+		return nil
+	}
+	for i := range m.snap.Nodes {
+		cand := &m.snap.Nodes[i]
+		if cand.Class == pw.Sink && (cand.Name == target || cand.Props["object.serial"] == target) {
+			return cand
+		}
+	}
+	return nil
+}
+
+// eqTargetSink returns the output sink that EQ node n is currently feeding,
+// checking live links first and falling back to pinned target.object metadata.
+func (m *mixer) eqTargetSink(n *pw.Node) *pw.Node {
+	stream := m.eqOutputStream(n)
+	if stream == nil {
+		return nil
+	}
+	for _, id := range stream.To {
+		if dst := snapNode(m.snap, id); dst != nil && dst.Class == pw.Sink {
+			return dst
+		}
+	}
+	return m.findSinkByTarget(stream.Target)
+}

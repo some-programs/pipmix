@@ -70,7 +70,7 @@ func (m *mixer) click(mouse tui.MouseEvent) command {
 			if m.isUnlocked(it) {
 				channel = line.channel
 			}
-			m.client.SetVolume(it.id, channel, 1.0, m.opts.limit)
+			m.client.SetVolume(m.volumeNodeID(it), channel, 1.0, m.opts.limit)
 		}
 	case tui.MouseRight:
 		return m.toggleMute()
@@ -105,8 +105,9 @@ func (m *mixer) click(mouse tui.MouseEvent) command {
 				channel = line.channel
 			}
 			v := m.volumeAt(mouse.X)
-			m.drag = &drag{node: it.id, channel: channel, last: v, sent: v, sentAt: time.Now()}
-			m.client.SetVolume(it.id, channel, v, m.opts.limit)
+			targetID := m.volumeNodeID(it)
+			m.drag = &drag{node: targetID, channel: channel, last: v, sent: v, sentAt: time.Now()}
+			m.client.SetVolume(targetID, channel, v, m.opts.limit)
 		case lineProfile:
 			return m.openProfileMenu()
 		}
