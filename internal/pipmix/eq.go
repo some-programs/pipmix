@@ -495,6 +495,15 @@ func (m *mixer) changeEQGain(delta float64) command {
 	})
 }
 
+func (m *mixer) shiftAllEQ(delta float64) command {
+	return m.editEQTargets("No PipeWire equalizer found", func(_ *pw.Node, targets []float64) bool {
+		for i := range targets {
+			targets[i] = clampEQTarget(targets[i] + delta)
+		}
+		return true
+	})
+}
+
 func (m *mixer) flattenEQBand() command {
 	return m.editEQTargets("No PipeWire equalizer found", func(n *pw.Node, targets []float64) bool {
 		targets[m.clampEQBand(n)] = 0

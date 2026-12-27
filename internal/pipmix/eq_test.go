@@ -537,6 +537,32 @@ func TestEQMeterAndClip(t *testing.T) {
 	}
 }
 
+func TestEQShiftAll(t *testing.T) {
+	confPath, _ := stubEQInstall(t)
+	if _, _, err := installEQ(); err != nil {
+		t.Fatal(err)
+	}
+	m := newMixer(pw.NewClient(nil), nil, nil, quitKeys(), defaultOptions())
+	m.snap = eqSnapshot() // gains: +3.0, 0.0, -4.5
+	m.setSize(90, 24)
+	m.handleKey("7")
+
+	before := eqBandTargets(m.currentEQ().EQBands, m.eqSampleRate())
+
+	// Shift all bands down 1 dB with ctrl+down.
+	m.handleKey("ctrl+down")
+	m.flushEQSave()
+	after := eqBandTargets(m.currentEQ().EQBands, m.eqSampleRate())
+	for i := range before {
+		if math.Abs((after[i]-before[i])+1.0) > 0.15 {
+			t.Errorf("band %d target after ctrl+down = %.2f (was %.2f), want -1.0 dB", i+1, after[i], before[i])
+		}
+	}
+	if _, err := os.ReadFile(confPath); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestEQ15BandCurveAndDraw(t *testing.T) {
 	if len(defaultEQBands) != 15 {
 		t.Fatalf("len(defaultEQBands) = %d, want 15", len(defaultEQBands))
