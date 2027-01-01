@@ -328,7 +328,7 @@ func TestMouse(t *testing.T) {
 	}
 
 	// A tab.
-	spans := tabSpans()
+	spans := m.tabSpans()
 	click(spans[tabCards].start, 0, tui.MouseLeft)
 	if m.tab != tabCards {
 		t.Fatalf("click on the Cards tab: tab %d", m.tab)

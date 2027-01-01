@@ -105,6 +105,7 @@ const (
 	propMute           = 0x10004
 	propChannelVolumes = 0x10008
 	propChannelMap     = 0x1000b
+	propParams         = 0x80001
 )
 
 // Route keys (enum spa_param_route).
